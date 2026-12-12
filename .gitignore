@@ -6,7 +6,9 @@
 *.mat
 *.log
 
-# Python cache
+# Python virtual environment & cache
+.venv/
+venv/
 __pycache__/
 *.py[cod]
 *$py.class
@@ -20,3 +22,4 @@ desktop.ini
 .vscode/
 .idea/
 
+data_cache/

@@ -1,0 +1,233 @@
+\documentclass[11pt,a4paper]{article}
+
+% --- Packages ---
+\usepackage[utf8]{inputenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{booktabs}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{hyperref}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!70!black,
+    citecolor=blue!70!black,
+    urlcolor=blue!70!black
+}
+
+\title{\textbf{MATH502: Numerical Methods --- Assignment 2}\\[0.3em]
+\Large Detailed Analytical Derivations \& Pen-and-Paper Hand Calculations}
+\author{\textbf{Mazen Altelbany} (ID: 64-12371, Tutorial: T-04) \\
+\textbf{Yahia Talaat} (ID: 64-3581, Tutorial: T-02)}
+\date{German University in Cairo (GUC) --- December 2026}
+
+\begin{document}
+
+\maketitle
+\hrule
+\vspace{1em}
+
+% =========================================================================
+% SECTION 1: PROBLEM 1 HAND ANALYSIS
+% =========================================================================
+\section{Problem 1: Smoothly Windowed Spectrum Envelope Derivatives}
+
+\subsection{Part (a): Exact Analytical First and Second Derivatives}
+Consider the prototype spectrum envelope on $0 \le x \le 1$:
+\begin{equation}
+    f(x) = \ln\!\bigl(g(x)\bigr), \qquad g(x) = 50x^2 + 3\sin x - e^{\cos x} + \pi^{2x}.
+\end{equation}
+Using $\frac{d}{dx}\bigl(\pi^{2x}\bigr) = \frac{d}{dx}\bigl(e^{2x\ln\pi}\bigr) = 2\ln(\pi)\,\pi^{2x}$ and $\frac{d}{dx}\bigl(e^{\cos x}\bigr) = -\sin(x)\,e^{\cos x}$, the inner derivatives are:
+\begin{align}
+    g'(x) &= 100x + 3\cos x + \sin(x)\,e^{\cos x} + 2\ln(\pi)\,\pi^{2x}, \\
+    g''(x) &= 100 - 3\sin x + \bigl(\cos x - \sin^2 x\bigr)e^{\cos x} + 4(\ln\pi)^2\,\pi^{2x}.
+\end{align}
+Applying the chain and quotient rules to $f(x) = \ln(g(x))$:
+\begin{align}
+    f'(x) &= \frac{g'(x)}{g(x)} = \frac{100x + 3\cos x + \sin(x)\,e^{\cos x} + 2\ln(\pi)\,\pi^{2x}}{50x^2 + 3\sin x - e^{\cos x} + \pi^{2x}}, \\
+    f''(x) &= \frac{g''(x)\,g(x) - \bigl[g'(x)\bigr]^2}{\bigl[g(x)\bigr]^2}.
+\end{align}
+Evaluating at $x = 0.5$ (in radians, with $\sin(0.5) = 0.4794255386$, $\cos(0.5) = 0.8775825619$, $e^{\cos(0.5)} = 2.4050785567$, $\pi^{1.0} = 3.1415926536$, and $\ln\pi = 1.1447298858$):
+\begin{align*}
+    g(0.5) &= 12.5 + 1.4382766158 - 2.4050785567 + 3.1415926536 = 14.6747907248, \\
+    g'(0.5) &= 50.0 + 2.6327476857 + 1.1530561844 + 7.1925498916 = 60.9783537617, \\
+    g''(0.5) &= 100.0 - 1.4382766158 + 1.5578506081 + 16.4670537317 = 116.5866277240.
+\end{align*}
+Therefore:
+\begin{align*}
+    f'(0.5) &= \frac{60.9783537617}{14.6747907248} = \mathbf{4.1553133469}, \\
+    f''(0.5) &= \frac{(116.5866277240)(14.6747907248) - (60.9783537617)^2}{(14.6747907248)^2} = \mathbf{-9.3219414231}.
+\end{align*}
+
+\subsection{Parts (b)--(d): Finite-Difference Formulas of Accuracy $O(h^2)$ ($h = 0.05$)}
+From Taylor series expansions, eliminating the $O(h)$ truncation term yields:
+\begin{align}
+    f'_{\text{fwd}}(x) &= \frac{-f(x+2h) + 4f(x+h) - 3f(x)}{2h} = -10f(x+0.10) + 40f(x+0.05) - 30f(x), \\
+    f'_{\text{cen}}(x) &= \frac{f(x+h) - f(x-h)}{2h} = 10f(x+0.05) - 10f(x-0.05).
+\end{align}
+Using $f(0.45) = 2.4656371008$, $f(0.50) = 2.6861311050$, $f(0.55) = 2.8831296686$, and $f(0.60) = 3.0615726259$:
+\begin{align*}
+    f'_{\text{fwd}}(0.5) &= \frac{-3.0615726259 + 4(2.8831296686) - 3(2.6861311050)}{0.10} = \mathbf{4.1255273373}, \\
+    f'_{\text{cen}}(0.5) &= \frac{2.8831296686 - 2.4656371008}{0.10} = \mathbf{4.1749256779}, \\
+    E_{\text{fwd}} &= |4.1553133469 - 4.1255273373| = \mathbf{2.97860096 \times 10^{-2}}, \\
+    E_{\text{cen}} &= |4.1553133469 - 4.1749256779| = \mathbf{1.96123310 \times 10^{-2}}.
+\end{align*}
+
+\vspace{1em}\hrule\vspace{1em}
+
+% =========================================================================
+% SECTION 2: PROBLEM 2 HAND ANALYSIS
+% =========================================================================
+\section{Problem 2: Photometric Stereo Surface Shape Linear System}
+
+Consider $A\mathbf{x} = \mathbf{b}$:
+\begin{equation}
+    \begin{bmatrix}
+        0.2425 & 0 & -0.9701 \\
+        0 & 0.2425 & -0.9701 \\
+        -0.2357 & -0.2357 & -0.9428
+    \end{bmatrix}
+    \begin{bmatrix} x_1 \\ x_2 \\ x_3 \end{bmatrix}
+    =
+    \begin{bmatrix} 247 \\ 248 \\ 239 \end{bmatrix}.
+\end{equation}
+
+\subsection{Parts (a) \& (c): Gauss Elimination and Doolittle $LU$ Factorization}
+Eliminating column 1 ($m_{21} = 0$, $m_{31} = -0.2357/0.2425 = -0.9719587629$) and column 2 ($m_{32} = -0.2357/0.2425 = -0.9719587629$) gives $A = LU$:
+\begin{equation*}
+    L = \begin{bmatrix}
+        1 & 0 & 0 \\
+        0 & 1 & 0 \\
+        -0.97195876 & -0.97195876 & 1
+    \end{bmatrix}, \qquad
+    U = \begin{bmatrix}
+        0.2425 & 0 & -0.9701 \\
+        0 & 0.2425 & -0.9701 \\
+        0 & 0 & -2.82859439
+    \end{bmatrix}.
+\end{equation*}
+Forward substitution $L\mathbf{y} = \mathbf{b}$ yields $y_1 = 247$, $y_2 = 248$, and $y_3 = 239 - (-0.9719587629)(247 + 248) = 720.11958763$. Back substitution $U\mathbf{x} = \mathbf{y}$ yields:
+\begin{align*}
+    x_3 &= \frac{720.11958763}{-2.8285943918} = \mathbf{-254.58566620}, \\
+    x_2 &= \frac{248 - (-0.9701)(-254.58566620)}{0.2425} = \mathbf{4.23276380}, \\
+    x_1 &= \frac{247 - (-0.9701)(-254.58566620)}{0.2425} = \mathbf{0.10905246}.
+\end{align*}
+
+\subsection{Part (b): Why Cholesky Factorization Fails}
+Cholesky factorization $A = LL^T$ requires $A$ to be real \textbf{symmetric} ($A = A^T$) and \textbf{positive definite}. Here:
+\begin{enumerate}
+    \item $A \neq A^T$ since $a_{13} = -0.9701 \neq a_{31} = -0.2357$ and $a_{23} = -0.9701 \neq a_{32} = -0.2357$.
+    \item $A$ is not positive definite since $a_{33} = -0.9428 < 0$ and $\det(A) = -0.166339 < 0$.
+\end{enumerate}
+
+\subsection{Parts (d) \& (e): Why Jacobi and Gauss-Seidel Diverge}
+Let $\alpha = 0.9701/0.2425 = 4.00041237$ and $\beta = 0.2357/0.9428 = 0.25$.
+\begin{itemize}
+    \item \textbf{Jacobi:} $T_J = -D^{-1}(L_s + U_s)$ has characteristic polynomial $\lambda(\lambda^2 + 2\alpha\beta) = 0$, giving eigenvalues $0, \pm i\sqrt{2.00020619}$ and spectral radius $\rho(T_J) = \mathbf{1.414286 > 1}$.
+    \item \textbf{Gauss-Seidel:} $T_{GS} = -(D + L_s)^{-1}U_s$ has nonzero eigenvalue $\lambda = -2\alpha\beta = -2.00020619$, giving spectral radius $\rho(T_{GS}) = \mathbf{2.000206 > 1}$.
+\end{itemize}
+Since $\rho(T) < 1$ is necessary and sufficient for convergence, both iterative schemes diverge exponentially from $\mathbf{x}^{(0)} = (0,0,0)^T$ (and column 3 dominates every row, preventing any row permutation from achieving $\rho < 1$).
+
+\vspace{1em}\hrule\vspace{1em}
+
+% =========================================================================
+% SECTION 3: PROBLEM 3 HAND ANALYSIS
+% =========================================================================
+\section{Problem 3: Bridge Rectifier Capacitor ODE ($h = 0.00002\text{ s}$)}
+
+Given $C = 150\times 10^{-6}\text{ F}$, $v(0) = 0$, and:
+\begin{equation}
+    f(t, v) = \frac{1}{150\times 10^{-6}}\left(-0.1 + \max\!\left\{\frac{|18\cos(120\pi t)| - 2 - v}{0.04},\; 0\right\}\right).
+\end{equation}
+At $t_0 = 0, v_0 = 0$: $f(0,0) = \frac{1}{150\times 10^{-6}}\bigl(-0.1 + \frac{16}{0.04}\bigr) = \frac{399.9}{150\times 10^{-6}} = 2{,}666{,}000\text{ V/s}$. Note that whenever $v > |18\cos(120\pi t)| - 2 \approx 16\text{ V}$, the diode blocks ($\max = 0$) and $f(t,v) = \frac{-0.1}{150\times 10^{-6}} = -666.666667\text{ V/s}$.
+
+\begin{table}[h]
+\centering
+\caption{Two-Step Hand Calculations for Problem 3 ($h = 2\times 10^{-5}\text{ s}$).}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Method} & \textbf{Step 1 Slopes $[k_1, k_2]$} & $v(0.00002)\text{ [V]}$ & \textbf{Step 2 Slopes $[k_1, k_2]$} & $v(0.00004)\text{ [V]}$ \\
+\midrule
+Euler & $[2.666\times 10^6,\; \text{---}]$ & $53.320000$ & $[-666.67,\; \text{---}]$ & $\mathbf{53.306667}$ \\
+RK2 Heun & $[2.666\times 10^6,\; -666.67]$ & $26.653333$ & $[-666.67,\; -666.67]$ & $\mathbf{26.640000}$ \\
+RK2 Midpoint & $[2.666\times 10^6,\; -666.67]$ & $-0.013333$ & $[2.6681\times 10^6,\; -666.67]$ & $\mathbf{-0.026667}$ \\
+RK2 Ralston & $[2.666\times 10^6,\; -666.67]$ & $17.764444$ & $[-666.67,\; -666.67]$ & $\mathbf{17.751111}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\vspace{0.5em}\hrule\vspace{1em}
+
+% =========================================================================
+% SECTION 4: PROBLEM 4 HAND ANALYSIS
+% =========================================================================
+\section{Problem 4: Classical RK4 on Singular IVP ($h = 2^{-7}$)}
+
+For $x' = f(t,x) = \frac{x}{t} + t\sec\!\bigl(\frac{x}{t}\bigr)$ with $x(0) = 0$ and $f(0,0) = 0$, the exact solution $x(t) = t\arcsin t$ satisfies:
+\begin{equation*}
+    x'(t) = \arcsin t + \frac{t}{\sqrt{1-t^2}} = \frac{x}{t} + t\sec(\arcsin t) = \frac{x}{t} + t\sec\!\left(\frac{x}{t}\right).
+\end{equation*}
+Integrating $N = 128$ steps of size $h = 2^{-7} = 0.0078125$ gives $x_{\text{RK4}}(0.5) = 0.26102200$ (vs.\ $x_{\text{exact}}(0.5) = 0.26179939$) and $x_{\text{RK4}}(1.0) = \mathbf{1.51912512}$ (vs.\ $x_{\text{exact}}(1.0) = \pi/2 = \mathbf{1.57079633}$, absolute error $5.1671\times 10^{-2}$ due to the endpoint vertical tangent $\sec(x/t) \to \infty$ as $t \to 1^-$).
+
+\vspace{1em}\hrule\vspace{1em}
+
+% =========================================================================
+% SECTION 5: PROBLEM 5 HAND ANALYSIS
+% =========================================================================
+\section{Problem 5: Two-Path M/M/1 Network Delay Optimization}
+
+\subsection{Part (a): Symbolic Hessian Matrix and Strict Convexity}
+Given $F(x_{1,1}, x_{1,2}) = \frac{1}{H}\Bigl(\frac{x_{1,1}}{c_1 - x_{1,1}} + \frac{x_{1,2}}{c_2 - x_{1,2}} + D_p x_{1,2}\Bigr)$, using $\frac{d}{dx}\bigl(\frac{x}{c-x}\bigr) = \frac{c}{(c-x)^2}$:
+\begin{equation}
+    \nabla F = \begin{bmatrix}
+        \dfrac{c_1}{H(c_1 - x_{1,1})^2} \\[1em]
+        \dfrac{c_2}{H(c_2 - x_{1,2})^2} + \dfrac{D_p}{H}
+    \end{bmatrix}, \qquad
+    \mathbf{H}_F(x_{1,1}, x_{1,2}) = \begin{bmatrix}
+        \dfrac{2c_1}{H(c_1 - x_{1,1})^3} & 0 \\[1.2em]
+        0 & \dfrac{2c_2}{H(c_2 - x_{1,2})^3}
+    \end{bmatrix}.
+\end{equation}
+For $H > 0$, $c_1 = 7 > 0$, $c_2 = 3 > 0$, and stable M/M/1 link loads $0 \le x_{1,1} < c_1$, $0 \le x_{1,2} < c_2$, both diagonal eigenvalues $\lambda_1 = \frac{2c_1}{H(c_1 - x_{1,1})^3} > 0$ and $\lambda_2 = \frac{2c_2}{H(c_2 - x_{1,2})^3} > 0$ (and leading principal minors $\Delta_1 > 0, \Delta_2 > 0$). Hence $\mathbf{H}_F$ is \textbf{strictly positive definite}, proving $F$ is \textbf{strictly convex} on the feasible domain.
+
+\subsection{Part (b): Newton's Method for Optimal Link Loads ($H = 5\text{ Mbps}$)}
+Substituting $x_{1,2} = 5 - x_{1,1}$ ($2 < x_{1,1} \le 5$) into the KKT optimality condition $\frac{\partial F}{\partial x_{1,1}} - \frac{\partial F}{\partial x_{1,2}} = 0$ defines the reduced convex objective $\phi(x_{1,1}) = F(x_{1,1}, 5 - x_{1,1})$ with:
+\begin{align*}
+    \phi'(x_{1,1}) &= \frac{1}{5}\left(\frac{7}{(7 - x_{1,1})^2} - \frac{3}{(x_{1,1} - 2)^2} - 0.1\right), \\
+    \phi''(x_{1,1}) &= \frac{1}{5}\left(\frac{14}{(7 - x_{1,1})^3} + \frac{6}{(x_{1,1} - 2)^3}\right) = H_{11} + H_{22}.
+\end{align*}
+Starting at $x_{1,1}^{(0)} = 3.5\text{ Mbps}$ ($x_{1,2}^{(0)} = 1.5\text{ Mbps}$), $x_{1,1}^{(k+1)} = x_{1,1}^{(k)} - \phi'(x_{1,1}^{(k)})/\phi''(x_{1,1}^{(k)})$ converges quadratically in 5 iterations to:
+\begin{equation*}
+    x_{1,1}^* = \mathbf{4.05765645\text{ Mbps}}, \qquad x_{1,2}^* = \mathbf{0.94234355\text{ Mbps}}, \qquad F^* = \mathbf{0.38625193}.
+\end{equation*}
+
+% ==============================================================================
+\section{Problem 6: Multi-Layer Regression \& Gradient Optimization on MNIST}
+% ==============================================================================
+
+\subsection{Dataset Protocol, Target Formulations, and Objective Function}
+We split \texttt{mnist\_784} ($70{,}000 \times 784$, zero missing/NaN entries) into $60{,}000$ development ($50{,}000$ train $+ 10{,}000$ stratified validation) and $10{,}000$ untouched held-out test samples \emph{before} scaling each split independently into $[0,1]$ via $x \mapsto x/255$. For $B$ mini-batch samples with $k$-dimensional targets $\mathbf{Y} \in \mathbb{R}^{B \times k}$ ($k=10$ one-hot in Formulation A; $k=1$ scalar digit in Formulation B), the $L_2$-regularized Mean Squared Error objective is:
+\begin{equation*}
+    J(\{\mathbf{W}^{(l)}, \mathbf{b}^{(l)}\}_{l=1}^{L}) = \frac{1}{Bk}\left\|\widehat{\mathbf{Y}} - \mathbf{Y}\right\|_F^2 + \frac{\lambda}{2}\sum_{l=1}^{L} \left\|\mathbf{W}^{(l)}\right\|_F^2,
+\end{equation*}
+where biases $\mathbf{b}^{(l)}$ are excluded from weight decay.
+
+\subsection{Forward Pass, Backpropagation, and Hidden Activation Derivatives}
+With $\mathbf{H}^{(0)} = \mathbf{X}$, forward propagation computes $\mathbf{Z}^{(l)} = \mathbf{H}^{(l-1)}\mathbf{W}^{(l)} + \mathbf{1}\mathbf{b}^{(l)T}$ and $\mathbf{H}^{(l)} = \sigma(\mathbf{Z}^{(l)})$ for hidden layers $l=1,\dots,L-1$, ending in a linear regression output $\widehat{\mathbf{Y}} = \mathbf{Z}^{(L)}$. Backpropagating exact matrix sensitivities yields:
+\begin{align*}
+    \boldsymbol{\delta}^{(L)} &= \frac{2}{Bk}\left(\widehat{\mathbf{Y}} - \mathbf{Y}\right), \\
+    \frac{\partial J}{\partial \mathbf{W}^{(l)}} &= \left(\mathbf{H}^{(l-1)}\right)^T \boldsymbol{\delta}^{(l)} + \lambda \mathbf{W}^{(l)}, \qquad
+    \frac{\partial J}{\partial \mathbf{b}^{(l)}} = \sum_{i=1}^{B} \boldsymbol{\delta}^{(l)}_{i,:}, \\
+    \boldsymbol{\delta}^{(l-1)} &= \left(\boldsymbol{\delta}^{(l)} \left(\mathbf{W}^{(l)}\right)^T\right) \odot \sigma'\!\left(\mathbf{Z}^{(l-1)}\right),
+\end{align*}
+with elementwise hidden derivatives $\sigma'_{\text{ReLU}}(z) = \mathbb{I}(z > 0)$ and $\sigma'_{\tanh}(z) = 1 - \tanh^2(z) = 1 - \left(H^{(l)}\right)^2$.
+
+\subsection{Closed-Form Ridge Normal Equations \& Momentum + Cosine LR}
+For the $0$-hidden convex model $[784, 10]$ with augmented features $\mathbf{X}_{\text{aug}} = [\mathbf{X}, \mathbf{1}] \in \mathbb{R}^{N \times 785}$ and diagonal penalty mask $\mathbf{R} = \operatorname{diag}(1,\dots,1,0)$, setting $\nabla_{\mathbf{W}_{\text{aug}}} J = \mathbf{0}$ yields the exact linear system:
+\begin{equation*}
+    \left(\mathbf{X}_{\text{aug}}^T \mathbf{X}_{\text{aug}} + \frac{Nk\lambda}{2}\mathbf{R}\right)\mathbf{W}_{\text{aug}}^* = \mathbf{X}_{\text{aug}}^T \mathbf{Y},
+\end{equation*}
+solving the 0-layer task in $0.584\text{ s}$ ($86.16\%$ held-out test accuracy). For deep $[784, 128, 64, 10]$ ReLU regression, classical heavy-ball momentum $\mathbf{v}^{(l)} \leftarrow \beta \mathbf{v}^{(l)} + \nabla_{\mathbf{W}^{(l)}} J$ ($\beta = 0.9$, $\mathbf{W}^{(l)} \leftarrow \mathbf{W}^{(l)} - \alpha_t \mathbf{v}^{(l)}$) paired with cosine annealing $\alpha_t = 0.005 + \frac{1}{2}(\alpha_0 - 0.005)(1 + \cos(\pi t / T))$ matches PyTorch autograd to $0.00000$ vanilla MSE ($95.98\%$ vs.\ $95.97\%$) and achieves $\mathbf{97.76\%}$ accuracy ($\text{MSE} = \mathbf{0.00513}$) on the untouched $10{,}000$-image test set.
+
+\end{document}
