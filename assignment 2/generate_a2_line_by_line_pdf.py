@@ -230,7 +230,7 @@ def build_pdf():
         [Paragraph("<code>Problem4_Singular_IVP_RK4.m</code>", tbl_cell), Paragraph("107", ParagraphStyle('C', parent=tbl_cell, alignment=1)), Paragraph("Exact binary step h = 2<super>-7</super>, classical 4-stage RK4 loop, removable singularity handler f(0,0) = 0, endpoint secant blow-up", tbl_cell)],
         [Paragraph("<code>Problem5_Network_Delay_Optimization.m</code>", tbl_cell), Paragraph("179", ParagraphStyle('C', parent=tbl_cell, alignment=1)), Paragraph("Analytical gradient &amp; 2x2 Hessian handles, Sylvester minor grid verification, 3x3 KKT Lagrange-Newton closed-form elimination loop", tbl_cell)],
         [Paragraph("<code>run_all.m</code>", tbl_cell), Paragraph("29", ParagraphStyle('C', parent=tbl_cell, alignment=1)), Paragraph("Master sequential runner executing Problems 1--5 in a clean MATLAB session", tbl_cell)],
-        [Paragraph("<code>Problem6_MNIST_MLP_Regression.py</code>", tbl_cell), Paragraph("936", ParagraphStyle('C', parent=tbl_cell, alignment=1)), Paragraph("Strict MNIST split-before-scaling, first-principles NumPyMLP forward/backward/step (ReLU/Tanh, L2, Momentum, Cosine LR), Ridge normal equations, PyTorch autograd parity &amp; test confusion/F1", tbl_cell)],
+        [Paragraph("<code>Problem6_MNIST_MLP_Regression.py</code>", tbl_cell), Paragraph("644", ParagraphStyle('C', parent=tbl_cell, alignment=1)), Paragraph("Strict MNIST split-before-scaling, first-principles NumPyMLP forward/backward/step (ReLU/Tanh, L2, Momentum, Cosine LR), Ridge normal equations, PyTorch autograd parity &amp; test confusion/F1", tbl_cell)],
     ], colWidths=[186, 44, usable_w - 230])
     toc_tbl.setStyle(TableStyle([
         ('BACKGROUND', (0, 0), (-1, 0), c_navy),
@@ -488,62 +488,61 @@ def build_pdf():
     # =========================================================================
     story.append(PageBreak())
     p6 = read_lines("Problem6_MNIST_MLP_Regression.py")
-    story.append(Paragraph("7. Walkthrough: Problem6_MNIST_MLP_Regression.py (936 Lines)", h1_style))
+    story.append(Paragraph(f"7. Walkthrough: Problem6_MNIST_MLP_Regression.py ({len(p6)} Lines)", h1_style))
     story.append(HRFlowable(width="100%", thickness=1, color=c_navy, spaceBefore=1, spaceAfter=4))
 
     story.append(Paragraph(
         "<b>Script Overview:</b> Coded in Python using classical NumPy for every forward, backward, and optimizer step (plus PyTorch only in Block 4 for an independent autograd parity check). "
-        "Lines 1--62 import standard numerical/plotting libraries, detect optional PyTorch, and resolve repository paths via <code>resolve_paths()</code>.",
+        "Lines 1--57 import standard numerical/plotting libraries, detect optional PyTorch, and resolve repository paths via <code>resolve_paths()</code>.",
         body_style
     ))
 
-    story.append(Paragraph("Block 7.1 -- Data Loading, Integrity Checks &amp; Split-Before-Scaling (Lines 63--133)", h2_style))
-    add_code_block(story, "Problem6_MNIST_MLP_Regression.py", p6, 63, 133, "MNIST Ingestion & Leak-Free Splits")
+    story.append(Paragraph("Block 7.1 -- Data Loading, Integrity Checks &amp; Split-Before-Scaling (Lines 58--107)", h2_style))
+    add_code_block(story, "Problem6_MNIST_MLP_Regression.py", p6, 58, 107, "MNIST Ingestion & Leak-Free Splits")
     add_line_table(story, [
-        ("64-76", "Checks for cached <code>mnist_784.npz</code>; on cache miss, downloads OpenML <code>mnist_784</code> with <code>parser=\"liac-arff\"</code> (avoids needing pandas) and compresses to uint8/int64 NPZ."),
-        ("79-83", "Verifies data sanity before preprocessing: exact shape <code>(70000, 784)</code>, zero NaNs in <code>X_raw</code>/<code>y_raw</code>, and pixel bounds inside <code>[0, 255]</code>."),
-        ("86-98", "Splits <b>before scaling</b>: first 60,000 dev vs. last 10,000 held-out test; stratified 50,000 train + 10,000 validation split; and stratified 5,000 subset for Exp 1."),
-        ("101-104", "Scales each split independently into <code>float32</code> in <code>[0, 1]</code> by dividing by 255.0 so zero statistics leak across splits."),
-        ("107-131", "Constructs Formulation A 10-D one-hot vectors (<code>Y_*_oh</code>) and Formulation B 1-D scalar labels (<code>Y_*_sc</code>), plus per-class counts."),
+        ("59-69", "Checks for cached <code>mnist_784.npz</code>; on cache miss, downloads OpenML <code>mnist_784</code> with <code>parser=\"liac-arff\"</code> (avoids needing pandas) and compresses to uint8/int64 NPZ."),
+        ("72-74", "Verifies data sanity before preprocessing: exact shape <code>(70000, 784)</code>, zero NaNs in <code>X_raw</code>/<code>y_raw</code>, and pixel bounds inside <code>[0, 255]</code>."),
+        ("77-87", "Splits <b>before scaling</b>: first 60,000 dev vs. last 10,000 held-out test; stratified 50,000 train + 10,000 validation split; and stratified 5,000 subset for Exp 1."),
+        ("91-107", "Loops over each split to scale pixels independently into <code>float32</code> in <code>[0, 1]</code> (<code>/ 255.0</code>) so zero statistics leak, and constructs Formulation A 10-D one-hot vectors (<code>Y_*_oh</code>), Formulation B 1-D scalar labels (<code>Y_*_sc</code>), and per-class counts."),
     ])
 
-    story.append(Paragraph("Block 7.2 -- NumPyMLP: Forward Pass, MSE Backprop &amp; Optimizer Step (Lines 179--255)", h2_style))
-    add_code_block(story, "Problem6_MNIST_MLP_Regression.py", p6, 179, 232, "NumPyMLP Forward, Backward, Step & Norm")
+    story.append(Paragraph("Block 7.2 -- NumPyMLP: Forward Pass, MSE Backprop &amp; Optimizer Step (Lines 151--202)", h2_style))
+    add_code_block(story, "Problem6_MNIST_MLP_Regression.py", p6, 151, 202, "NumPyMLP Activation, Forward, Backward, Step & Evaluation")
     add_line_table(story, [
-        ("145-177", "(Above snippet) <code>__init__</code> initializes weights using He variance <code>sqrt(2/n_in)</code> for ReLU or Xavier <code>sqrt(1/n_in)</code> for Tanh, plus zero biases and zero momentum buffers <code>vW</code>, <code>vb</code>."),
-        ("179-197", "<code>forward(X)</code> caches activations <code>cache_H = [X, H(1), ...]</code> and pre-activations <code>cache_Z</code>; applies <code>max(0, Z)</code> or <code>tanh(Z)</code> on hidden layers and keeps output layer <b>linear</b> (regression formulation)."),
-        ("199-203", "<code>backward(Y)</code> initializes output error <code>&delta;(L) = (2 / (B * k)) * (Y_hat - Y)</code>, the exact derivative of MSE <code>(1 / (B * k)) * ||Y_hat - Y||<sub>F</sub><super>2</super></code>."),
-        ("205-208", "Loops backward over layers <code>L-1 .. 0</code>: computes parameter gradients <code>dW[l] = H_prev<super>T</super> &delta;(l)</code> and summed bias gradient <code>db[l] = &Sigma;<sub>batch</sub> &delta;(l)</code>."),
-        ("210-215", "Propagates delta backward via <code>&delta;(l) (W(l))<super>T</super></code>, then multiplies elementwise (<code>*</code>) by ReLU indicator <code>(Z &gt; 0)</code> or Tanh derivative <code>(1 - H<super>2</super>)</code>."),
-        ("217-228", "<code>step()</code> adds L2 weight-decay gradient <code>&lambda; W[l]</code> only to weights (not biases), updates velocity buffers <code>v = &beta; v + g</code> when momentum &gt; 0, and subtracts <code>lr * update</code>."),
-        ("230-254", "Computes exact Frobenius norm <code>sqrt(&Sigma; ||W||<sub>F</sub><super>2</super>)</code> and evaluates predictions in chunks (<code>argmax</code> for Formulation A; rounded/clipped integer for Formulation B)."),
+        ("113-116", "<code>predict_digits()</code> decodes network outputs using <code>argmax</code> for Formulation A (10-D one-hot) or rounded/clipped integer <code>[0, 9]</code> for Formulation B (1-D scalar)."),
+        ("126-149", "(Above snippet) <code>__init__</code> initializes weights using He variance <code>sqrt(2/n_in)</code> for ReLU or Xavier/LeCun <code>sqrt(1/n_in)</code> otherwise, plus zero biases and zero momentum buffers <code>vW</code>, <code>vb</code>."),
+        ("151-168", "<code>_activate()</code> and <code>forward(X, store_cache=True)</code> apply <code>max(0, Z)</code> or <code>tanh(Z)</code> on hidden layers, keep the output layer <b>linear</b> (regression formulation), and cache <code>cache_H</code>/<code>cache_Z</code> when training."),
+        ("170-173", "<code>backward(Y)</code> initializes output error <code>&delta;(L) = (2 / (B * k)) * (Y_hat - Y)</code>, the exact derivative of MSE <code>(1 / (B * k)) * ||Y_hat - Y||<sub>F</sub><super>2</super></code>."),
+        ("175-180", "Loops backward over layers <code>L-1 .. 0</code>: computes parameter gradients <code>dW[l] = H_prev<super>T</super> &delta;(l)</code>, summed bias gradient <code>db[l] = &Sigma;<sub>batch</sub> &delta;(l)</code>, and backpropagates through ReLU indicator <code>(Z &gt; 0)</code> or Tanh derivative <code>(1 - H<super>2</super>)</code>."),
+        ("182-191", "<code>step()</code> adds L2 weight-decay gradient <code>&lambda; W[l]</code> only to weights (not biases), updates velocity buffers <code>v = &beta; v + g</code> when momentum &gt; 0, and subtracts <code>lr * update</code>."),
+        ("193-202", "Computes exact Frobenius norm <code>sqrt(&Sigma; ||W||<sub>F</sub><super>2</super>)</code>, runs chunked inference via <code>forward(..., store_cache=False)</code>, and returns MSE, accuracy, predictions, and raw outputs."),
     ])
 
-    story.append(Paragraph("Block 7.3 -- Training Loop, Cosine LR Schedule &amp; Divergence Guard (Lines 257--355)", h2_style))
-    add_code_block(story, "Problem6_MNIST_MLP_Regression.py", p6, 257, 355, "train_numpy_mlp Mini-Batch & Full-Batch Loop")
+    story.append(Paragraph("Block 7.3 -- Training Loop, Cosine LR Schedule &amp; Divergence Guard (Lines 205--261)", h2_style))
+    add_code_block(story, "Problem6_MNIST_MLP_Regression.py", p6, 205, 261, "train_numpy_mlp Unified Mini-Batch & Full-Batch Loop")
     add_line_table(story, [
-        ("288-291", "Implements smooth Cosine Annealing LR schedule down to <code>0.005</code> when <code>cosine_lr=True</code> (used in Bonus Exp 5 alongside momentum &beta;=0.9)."),
-        ("298-311", "Full-batch Gradient Descent branch (<code>batch_size &ge; N</code>): runs 1 forward/backward/step per epoch over all <code>N</code> samples (only 35 updates in 35 epochs on 5k subset)."),
-        ("313-330", "Mini-batch SGD branch: shuffles indices via seeded PCG64 generator (<code>rng.permutation(N)</code>), slices <code>B</code>-sample mini-batches, accumulates running training MSE/accuracy without an extra forward pass."),
-        ("319 &amp; 332", "Early divergence guard checks <code>np.isfinite(Y_hat_b).all()</code> and overflow cap <code>MSE &gt; 1e6</code> under <code>np.errstate</code>; cleanly aborts diverged <code>lr = 2.0</code> runs as <code>NaN</code> without stalling CPU."),
-        ("341-354", "Evaluates held-out validation set (10,000 samples) once per completed epoch and logs training/validation MSE and classification accuracy histories."),
+        ("216", "Implements smooth Cosine Annealing LR schedule down to <code>0.005</code> when <code>cosine_lr=True</code> (used in Bonus Exp 5 alongside momentum &beta;=0.9)."),
+        ("218-222", "Builds the epoch batch list cleanly: single full-dataset slice <code>[slice(None)]</code> for Full-Batch GD (<code>batch_size &ge; N</code>), or seeded PCG64 shuffled slices (<code>rng.permutation(N)</code>) of size <code>B</code> for Mini-Batch SGD."),
+        ("224-236", "Unified training loop executes forward, running MSE/accuracy accumulation, <code>backward(Y_b)</code>, and <code>step()</code> per batch without repeating code across full-batch and mini-batch regimes."),
+        ("228 &amp; 238-249", "Early divergence guard checks <code>np.isfinite(Y_hat_b).all()</code> and overflow cap <code>MSE &gt; 1e6</code> under <code>np.errstate</code>; cleanly aborts diverged <code>lr = 2.0</code> runs as <code>NaN</code> without stalling CPU."),
+        ("241-252", "Evaluates held-out validation set (10,000 samples) once per completed epoch, logs history curves, and records exact final training metrics."),
     ])
 
-    story.append(Paragraph("Block 7.4 -- Closed-Form Ridge &amp; PyTorch Autograd Parity Benchmark (Lines 382--511)", h2_style))
-    add_code_block(story, "Problem6_MNIST_MLP_Regression.py", p6, 382, 490, "Ridge Normal Equations & PyTorch Parity")
+    story.append(Paragraph("Block 7.4 -- Closed-Form Ridge &amp; PyTorch Autograd Parity Benchmark (Lines 267--350)", h2_style))
+    add_code_block(story, "Problem6_MNIST_MLP_Regression.py", p6, 267, 332, "Ridge Normal Equations & PyTorch Parity")
     add_line_table(story, [
-        ("382-395", "<b>Exact Convex Solver:</b> Augments <code>X</code> with a column of ones in float64, builds normal matrix <code>A = X<sub>aug</sub><super>T</super>X<sub>aug</sub> + diag((N k &lambda;/2) reg_diag)</code> leaving bias unpenalized, and solves <code>A W<sub>aug</sub> = X<sub>aug</sub><super>T</super> Y</code>."),
-        ("391", "Mathematically aligns the penalty scale <code>(N k &lambda; / 2)</code> so closed-form Ridge minimizes the <b>exact same</b> regularized MSE objective as <code>NumPyMLP</code>."),
-        ("425-440", "<b>Zero-Tolerance Parity Test:</b> Copies the exact initial weights and biases from <code>NumPyMLP</code> (transposed because <code>nn.Linear</code> stores <code>[out, in]</code>) into <code>nn.Sequential</code>."),
-        ("443-471", "Configures PyTorch <code>optim.SGD</code> with weight decay on weights only (<code>weight_decay=0.0</code> on bias) and steps through the exact same seeded permutation order for 12 epochs, achieving 95.98% (NumPy) vs. 95.97% (PyTorch)."),
-        ("496-510", "<code>compute_confusion_and_f1()</code> populates the 10x10 confusion matrix with pure loops/indexing and derives per-digit Precision, Recall, F1, and Support."),
+        ("267-276", "<b>Exact Convex Solver:</b> Augments <code>X</code> with a column of ones in float64, builds normal matrix <code>A = X<sub>aug</sub><super>T</super>X<sub>aug</sub> + diag((N k &lambda;/2) reg_diag)</code> leaving bias unpenalized, and solves <code>A W<sub>aug</sub> = X<sub>aug</sub><super>T</super> Y</code>."),
+        ("273-275", "Mathematically aligns the penalty scale <code>(N k &lambda; / 2)</code> so closed-form Ridge minimizes the <b>exact same</b> regularized MSE objective as <code>NumPyMLP</code>."),
+        ("291-304", "<b>Zero-Tolerance Parity Test:</b> Copies the exact initial weights and biases from <code>NumPyMLP</code> (transposed because <code>nn.Linear</code> stores <code>[out, in]</code>) into <code>nn.Sequential</code>."),
+        ("306-326", "Configures PyTorch <code>optim.SGD</code> with weight decay on weights only (<code>weight_decay=0.0</code> on bias) and steps through the exact same seeded permutation order for 12 epochs, achieving 95.98% (NumPy) vs. 95.97% (PyTorch)."),
+        ("338-350", "<code>compute_confusion_and_f1()</code> populates the 10x10 confusion matrix with pure loops/indexing and derives per-digit Precision, Recall, F1, and Support."),
     ])
 
-    story.append(Paragraph("Block 7.5 -- Diagnostic Figures, Experiments 1--5 &amp; Held-Out Test Driver (Lines 516--936)", h2_style))
+    story.append(Paragraph("Block 7.5 -- Diagnostic Figures, Experiments 1--5 &amp; Held-Out Test Driver (Lines 356--644)", h2_style))
     story.append(Paragraph(
-        "<b>Block Explanation:</b> Lines 516--704 generate three 300-DPI multi-panel figures using Matplotlib (omitted from code extracts above since they only configure layout, legends, colorbars, and save PNGs). "
-        "Lines 705--936 implement <code>main()</code> executing Experiments 1--5 strictly on training and validation splits, printing summary tables, "
-        "<b>evaluating the untouched 10,000 held-out test set ONCE at lines 898--921</b> (reaching <b>97.76%</b> accuracy and 0.00513 test MSE with NumPy Momentum+Cosine), and writing <code>problem6_results.json</code>.",
+        "<b>Block Explanation:</b> Lines 356--482 generate three 300-DPI multi-panel figures using Matplotlib via compact local helpers <code>style_ax()</code>, <code>label_bars()</code>, and <code>save_fig()</code>. "
+        "Lines 488--644 implement <code>main()</code> with a concise <code>run()</code> wrapper and configuration tables executing Experiments 1--5 strictly on training and validation splits, printing summary tables, "
+        "<b>evaluating the untouched 10,000 held-out test set ONCE at lines 605--632</b> (reaching <b>97.76%</b> accuracy and 0.00513 test MSE with NumPy Momentum+Cosine), and writing <code>problem6_results.json</code>.",
         body_style
     ))
     add_box(story, (

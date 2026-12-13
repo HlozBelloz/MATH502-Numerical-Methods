@@ -40,21 +40,16 @@ except ImportError:
 def resolve_paths(force_save: bool = False):
     script_dir = Path(__file__).resolve().parent
     parent_dir = script_dir.parent
-    a2_dir = None
-
     if (parent_dir / "assignment 2").is_dir():
         a2_dir = parent_dir / "assignment 2"
     elif script_dir.name == "scripts" and (parent_dir / "figures").is_dir():
         a2_dir = parent_dir
+    else:
+        a2_dir = None
 
     save_artifacts = force_save or (a2_dir is not None)
-    if a2_dir is None:
-        a2_dir = script_dir
-
-    cache_dir = a2_dir / "data_cache"
-    fig_dir = a2_dir / "figures"
-    results_path = a2_dir / "problem6_results.json"
-    return save_artifacts, cache_dir, fig_dir, results_path
+    base = a2_dir or script_dir
+    return save_artifacts, base / "data_cache", base / "figures", base / "problem6_results.json"
 
 
 # =============================================================================
@@ -64,22 +59,18 @@ def load_mnist_data(cache_dir: Path | None = None, seed: int = 42):
     cache_file = (cache_dir / "mnist_784.npz") if cache_dir is not None else None
     if cache_file is not None and cache_file.exists():
         npz = np.load(cache_file)
-        X_raw = npz["X"]
-        y_raw = npz["y"]
+        X_raw, y_raw = npz["X"], npz["y"]
     else:
         print("Fetching mnist_784 via scikit-learn OpenML...")
         mnist = fetch_openml("mnist_784", version=1, as_frame=False, parser="liac-arff")
-        X_raw = mnist.data.astype(np.uint8)
-        y_raw = mnist.target.astype(np.int64)
+        X_raw, y_raw = mnist.data.astype(np.uint8), mnist.target.astype(np.int64)
         if cache_file is not None:
             cache_dir.mkdir(parents=True, exist_ok=True)
             np.savez_compressed(cache_file, X=X_raw, y=y_raw)
 
     # Data integrity assertions before any splitting/preprocessing
-    assert X_raw.shape == (70000, 784), f"Unexpected X shape: {X_raw.shape}"
-    assert y_raw.shape == (70000,), f"Unexpected y shape: {y_raw.shape}"
-    assert not np.isnan(X_raw).any(), "NaN detected in MNIST features"
-    assert not np.isnan(y_raw).any(), "NaN detected in MNIST labels"
+    assert X_raw.shape == (70000, 784) and y_raw.shape == (70000,), f"Unexpected shapes: {X_raw.shape}, {y_raw.shape}"
+    assert not (np.isnan(X_raw).any() or np.isnan(y_raw).any()), "NaN detected in MNIST data"
     assert X_raw.min() >= 0 and X_raw.max() <= 255, "Pixel range out of [0, 255]"
 
     # Standard MNIST split FIRST (60,000 dev / 10,000 held-out test) before scaling
@@ -87,54 +78,44 @@ def load_mnist_data(cache_dir: Path | None = None, seed: int = 42):
     X_test_raw, y_test = X_raw[60000:], y_raw[60000:]
 
     # Stratified split of 60,000 -> 50,000 train + 10,000 validation
-    sss_val = StratifiedShuffleSplit(n_splits=1, test_size=10000, random_state=seed)
-    train_idx, val_idx = next(sss_val.split(X_dev_raw, y_dev))
-    X_train_raw, y_train = X_dev_raw[train_idx], y_dev[train_idx]
-    X_val_raw, y_val = X_dev_raw[val_idx], y_dev[val_idx]
+    tr_idx, va_idx = next(StratifiedShuffleSplit(n_splits=1, test_size=10000, random_state=seed).split(X_dev_raw, y_dev))
+    X_train_raw, y_train = X_dev_raw[tr_idx], y_dev[tr_idx]
+    X_val_raw, y_val = X_dev_raw[va_idx], y_dev[va_idx]
 
     # Stratified 5,000-image subset from 50,000 training images for Full-Batch vs SGD
-    sss_sub = StratifiedShuffleSplit(n_splits=1, train_size=5000, random_state=seed)
-    sub_idx, _ = next(sss_sub.split(X_train_raw, y_train))
+    sub_idx, _ = next(StratifiedShuffleSplit(n_splits=1, train_size=5000, random_state=seed).split(X_train_raw, y_train))
     X_sub_raw, y_sub = X_train_raw[sub_idx], y_train[sub_idx]
 
     # Independent [0, 1] normalization per split
-    X_train = X_train_raw.astype(np.float32) / 255.0
-    X_val = X_val_raw.astype(np.float32) / 255.0
-    X_test = X_test_raw.astype(np.float32) / 255.0
-    X_sub = X_sub_raw.astype(np.float32) / 255.0
-
     # Formulation A (One-Hot 10D) and Formulation B (Scalar 1D) targets
-    def to_one_hot(y):
-        oh = np.zeros((y.shape[0], 10), dtype=np.float32)
-        oh[np.arange(y.shape[0]), y] = 1.0
-        return oh
-
-    data = {
-        "X_train": X_train,
-        "y_train": y_train,
-        "Y_train_oh": to_one_hot(y_train),
-        "Y_train_sc": y_train.astype(np.float32).reshape(-1, 1),
-        "X_val": X_val,
-        "y_val": y_val,
-        "Y_val_oh": to_one_hot(y_val),
-        "Y_val_sc": y_val.astype(np.float32).reshape(-1, 1),
-        "X_test": X_test,
-        "y_test": y_test,
-        "Y_test_oh": to_one_hot(y_test),
-        "Y_test_sc": y_test.astype(np.float32).reshape(-1, 1),
-        "X_sub": X_sub,
-        "y_sub": y_sub,
-        "Y_sub_oh": to_one_hot(y_sub),
-        "class_counts_train": np.bincount(y_train, minlength=10).tolist(),
-        "class_counts_val": np.bincount(y_val, minlength=10).tolist(),
-        "class_counts_test": np.bincount(y_test, minlength=10).tolist(),
-    }
+    data = {}
+    splits = [
+        ("train", X_train_raw, y_train),
+        ("val", X_val_raw, y_val),
+        ("test", X_test_raw, y_test),
+        ("sub", X_sub_raw, y_sub),
+    ]
+    for name, Xr, yr in splits:
+        oh = np.zeros((yr.shape[0], 10), dtype=np.float32)
+        oh[np.arange(yr.shape[0]), yr] = 1.0
+        data[f"X_{name}"] = Xr.astype(np.float32) / 255.0
+        data[f"y_{name}"] = yr
+        data[f"Y_{name}_oh"] = oh
+        if name != "sub":
+            data[f"Y_{name}_sc"] = yr.astype(np.float32).reshape(-1, 1)
+            data[f"class_counts_{name}"] = np.bincount(yr, minlength=10).tolist()
     return data
 
 
 # =============================================================================
 # 3. First-Principles NumPy Multi-Layer Perceptron (MSE Regression)
 # =============================================================================
+def predict_digits(Y_hat, formulation="onehot"):
+    if formulation == "onehot":
+        return np.argmax(Y_hat, axis=1)
+    return np.clip(np.rint(Y_hat[:, 0]), 0, 9).astype(np.int64)
+
+
 class NumPyMLP:
     """
     Feedforward neural network implemented from first principles in NumPy.
@@ -148,21 +129,13 @@ class NumPyMLP:
         self.num_layers = len(self.layer_dims) - 1
         rng = np.random.default_rng(seed)
 
-        self.W = []
-        self.b = []
-        self.vW = []
-        self.vb = []
-
+        self.W, self.b, self.vW, self.vb = [], [], [], []
         for l in range(self.num_layers):
-            d_in = self.layer_dims[l]
-            d_out = self.layer_dims[l + 1]
-            is_hidden = l < (self.num_layers - 1)
-            if is_hidden and self.activation == "relu":
+            d_in, d_out = self.layer_dims[l], self.layer_dims[l + 1]
+            if l < self.num_layers - 1 and self.activation == "relu":
                 scale = math.sqrt(2.0 / d_in)  # He initialization
-            elif is_hidden and self.activation == "tanh":
-                scale = math.sqrt(1.0 / d_in)  # Xavier / LeCun initialization
             else:
-                scale = math.sqrt(1.0 / d_in)
+                scale = math.sqrt(1.0 / d_in)  # Xavier / LeCun initialization
 
             W_l = (rng.standard_normal((d_in, d_out)) * scale).astype(np.float32)
             b_l = np.zeros((1, d_out), dtype=np.float32)
@@ -171,48 +144,40 @@ class NumPyMLP:
             self.vW.append(np.zeros_like(W_l))
             self.vb.append(np.zeros_like(b_l))
 
-        self.cache_H = []
-        self.cache_Z = []
+        self.cache_H, self.cache_Z = [], []
         self.dW = [None] * self.num_layers
         self.db = [None] * self.num_layers
 
-    def forward(self, X):
-        H = X
-        self.cache_H = [H]
-        self.cache_Z = []
+    def _activate(self, Z):
+        if self.activation == "relu":
+            return np.maximum(0.0, Z)
+        if self.activation == "tanh":
+            return np.tanh(Z)
+        raise ValueError(f"Unsupported activation: {self.activation}")
 
+    def forward(self, X, store_cache=True):
+        H = X
+        if store_cache:
+            self.cache_H, self.cache_Z = [H], []
         for l in range(self.num_layers):
             Z = H @ self.W[l] + self.b[l]
-            self.cache_Z.append(Z)
-            if l < self.num_layers - 1:
-                if self.activation == "relu":
-                    H = np.maximum(0.0, Z)
-                elif self.activation == "tanh":
-                    H = np.tanh(Z)
-                else:
-                    raise ValueError(f"Unsupported activation: {self.activation}")
-            else:
-                H = Z  # Linear regression output layer
-            self.cache_H.append(H)
+            H = self._activate(Z) if l < self.num_layers - 1 else Z  # Linear regression output layer
+            if store_cache:
+                self.cache_Z.append(Z)
+                self.cache_H.append(H)
         return H
 
     def backward(self, Y):
         B, k = Y.shape
-        Y_hat = self.cache_H[-1]
         # Derivative of (1 / (B*k)) * ||Y_hat - Y||_F^2 w.r.t. Y_hat
-        delta = (2.0 / (B * k)) * (Y_hat - Y)
+        delta = (2.0 / (B * k)) * (self.cache_H[-1] - Y)
 
         for l in range(self.num_layers - 1, -1, -1):
-            H_prev = self.cache_H[l]
-            self.dW[l] = H_prev.T @ delta
+            self.dW[l] = self.cache_H[l].T @ delta
             self.db[l] = np.sum(delta, axis=0, keepdims=True)
-
             if l > 0:
-                delta_act = delta @ self.W[l].T
-                if self.activation == "relu":
-                    delta = delta_act * (self.cache_Z[l - 1] > 0.0)
-                elif self.activation == "tanh":
-                    delta = delta_act * (1.0 - self.cache_H[l] ** 2)
+                d_act = delta @ self.W[l].T
+                delta = d_act * (self.cache_Z[l - 1] > 0.0 if self.activation == "relu" else 1.0 - self.cache_H[l] ** 2)
 
     def step(self, lr, weight_decay=0.0, momentum=0.0):
         for l in range(self.num_layers):
@@ -221,158 +186,78 @@ class NumPyMLP:
             if momentum > 0.0:
                 self.vW[l] = momentum * self.vW[l] + gW
                 self.vb[l] = momentum * self.vb[l] + gb
-                self.W[l] -= lr * self.vW[l]
-                self.b[l] -= lr * self.vb[l]
-            else:
-                self.W[l] -= lr * gW
-                self.b[l] -= lr * gb
+                gW, gb = self.vW[l], self.vb[l]
+            self.W[l] -= lr * gW
+            self.b[l] -= lr * gb
 
     def weight_frobenius_norm(self):
         return float(math.sqrt(sum(float(np.sum(w * w)) for w in self.W)))
 
     def predict_raw(self, X, chunk_size=2048):
-        preds = []
-        for start in range(0, X.shape[0], chunk_size):
-            H = X[start : start + chunk_size]
-            for l in range(self.num_layers):
-                Z = H @ self.W[l] + self.b[l]
-                if l < self.num_layers - 1:
-                    H = np.maximum(0.0, Z) if self.activation == "relu" else np.tanh(Z)
-                else:
-                    H = Z
-            preds.append(H)
-        return np.vstack(preds)
+        return np.vstack([self.forward(X[s : s + chunk_size], store_cache=False) for s in range(0, X.shape[0], chunk_size)])
 
     def evaluate(self, X, Y_target, y_digits, formulation="onehot"):
         Y_hat = self.predict_raw(X)
-        mse = float(np.mean((Y_hat - Y_target) ** 2))
-        if formulation == "onehot":
-            preds = np.argmax(Y_hat, axis=1)
-        else:
-            preds = np.clip(np.rint(Y_hat[:, 0]), 0, 9).astype(np.int64)
-        acc = float(np.mean(preds == y_digits))
-        return mse, acc, preds, Y_hat
+        preds = predict_digits(Y_hat, formulation)
+        return float(np.mean((Y_hat - Y_target) ** 2)), float(np.mean(preds == y_digits)), preds, Y_hat
 
 
 def train_numpy_mlp(
-    X_train,
-    Y_train,
-    y_train_digits,
-    X_val,
-    Y_val,
-    y_val_digits,
-    layer_dims,
-    activation="relu",
-    batch_size=64,
-    epochs=20,
-    lr=0.2,
-    weight_decay=0.0,
-    momentum=0.0,
-    cosine_lr=False,
-    formulation="onehot",
-    seed=42,
+    X_train, Y_train, y_train_digits, X_val, Y_val, y_val_digits, layer_dims,
+    activation="relu", batch_size=64, epochs=20, lr=0.2, weight_decay=0.0,
+    momentum=0.0, cosine_lr=False, formulation="onehot", seed=42,
 ):
     model = NumPyMLP(layer_dims, activation=activation, seed=seed)
-    rng = np.random.default_rng(seed + 100)
-    N = X_train.shape[0]
-
-    hist_train_mse = []
-    hist_val_mse = []
-    hist_train_acc = []
-    hist_val_acc = []
-    total_steps = 0
-    diverged = False
-    t_start = time.perf_counter()
+    rng, N = np.random.default_rng(seed + 100), X_train.shape[0]
+    hist = {k: [] for k in ("train_mse", "val_mse", "train_acc", "val_acc")}
+    total_steps, diverged, t_start = 0, False, time.perf_counter()
 
     for ep in range(epochs):
-        if cosine_lr:
-            lr_ep = 0.005 + 0.5 * (lr - 0.005) * (1.0 + math.cos(math.pi * ep / max(epochs, 1)))
+        lr_ep = 0.005 + 0.5 * (lr - 0.005) * (1.0 + math.cos(math.pi * ep / max(epochs, 1))) if cosine_lr else lr
+        tr_sq_sum, tr_elems, tr_correct = 0.0, 0, 0
+        if batch_size >= N:
+            batches = [slice(None)]
         else:
-            lr_ep = lr
-
-        tr_sq_sum = 0.0
-        tr_elems = 0
-        tr_correct = 0
+            perm = rng.permutation(N)
+            batches = [perm[s : s + batch_size] for s in range(0, N, batch_size)]
 
         with np.errstate(over="ignore", invalid="ignore"):
-            if batch_size >= N:
-                Y_hat_b = model.forward(X_train)
-                if not np.isfinite(Y_hat_b).all():
+            for idx in batches:
+                X_b, Y_b, y_b = X_train[idx], Y_train[idx], y_train_digits[idx]
+                Y_hat_b = model.forward(X_b)
+                if not np.isfinite(Y_hat_b).all() or (batch_size < N and float(np.mean((Y_hat_b - Y_b) ** 2)) > 1e6):
                     diverged = True
-                else:
-                    tr_sq_sum = float(np.sum((Y_hat_b - Y_train) ** 2))
-                    tr_elems = Y_train.size
-                    if formulation == "onehot":
-                        tr_correct = int(np.sum(np.argmax(Y_hat_b, axis=1) == y_train_digits))
-                    else:
-                        tr_correct = int(np.sum(np.clip(np.rint(Y_hat_b[:, 0]), 0, 9).astype(np.int64) == y_train_digits))
-                    model.backward(Y_train)
-                    model.step(lr_ep, weight_decay=weight_decay, momentum=momentum)
+                    break
+                tr_sq_sum += float(np.sum((Y_hat_b - Y_b) ** 2))
+                tr_elems += Y_b.size
+                tr_correct += int(np.sum(predict_digits(Y_hat_b, formulation) == y_b))
+                model.backward(Y_b)
+                model.step(lr_ep, weight_decay=weight_decay, momentum=momentum)
                 total_steps += 1
-            else:
-                perm = rng.permutation(N)
-                for start in range(0, N, batch_size):
-                    idx = perm[start : start + batch_size]
-                    X_b = X_train[idx]
-                    Y_b = Y_train[idx]
-                    Y_hat_b = model.forward(X_b)
-                    if not np.isfinite(Y_hat_b).all() or float(np.mean((Y_hat_b - Y_b) ** 2)) > 1e6:
-                        diverged = True
-                        break
-                    tr_sq_sum += float(np.sum((Y_hat_b - Y_b) ** 2))
-                    tr_elems += Y_b.size
-                    if formulation == "onehot":
-                        tr_correct += int(np.sum(np.argmax(Y_hat_b, axis=1) == y_train_digits[idx]))
-                    else:
-                        tr_correct += int(np.sum(np.clip(np.rint(Y_hat_b[:, 0]), 0, 9).astype(np.int64) == y_train_digits[idx]))
-                    model.backward(Y_b)
-                    model.step(lr_ep, weight_decay=weight_decay, momentum=momentum)
-                    total_steps += 1
 
         if diverged:
-            hist_train_mse.append(float("nan"))
-            hist_val_mse.append(float("nan"))
-            hist_train_acc.append(0.1)
-            hist_val_acc.append(0.1)
+            tr_mse, va_mse, tr_acc, va_acc = float("nan"), float("nan"), 0.1, 0.1
+        else:
+            tr_mse, tr_acc = tr_sq_sum / max(tr_elems, 1), tr_correct / float(N)
+            va_mse, va_acc, _, _ = model.evaluate(X_val, Y_val, y_val_digits, formulation)
+            if not (math.isfinite(tr_mse) and math.isfinite(va_mse)) or tr_mse > 1e6:
+                diverged, tr_mse, va_mse = True, float("nan"), float("nan")
+
+        for k, v in zip(("train_mse", "val_mse", "train_acc", "val_acc"), (tr_mse, va_mse, tr_acc, va_acc)):
+            hist[k].append(v)
+        if diverged:
             break
-
-        tr_mse = tr_sq_sum / max(tr_elems, 1)
-        tr_acc = tr_correct / float(N)
-        va_mse, va_acc, _, _ = model.evaluate(X_val, Y_val, y_val_digits, formulation)
-
-        if not (math.isfinite(tr_mse) and math.isfinite(va_mse)) or tr_mse > 1e6:
-            diverged = True
-            hist_train_mse.append(float("nan"))
-            hist_val_mse.append(float("nan"))
-            hist_train_acc.append(tr_acc)
-            hist_val_acc.append(va_acc)
-            break
-
-        hist_train_mse.append(tr_mse)
-        hist_val_mse.append(va_mse)
-        hist_train_acc.append(tr_acc)
-        hist_val_acc.append(va_acc)
 
     if not diverged:
-        final_tr_mse, final_tr_acc, _, _ = model.evaluate(X_train, Y_train, y_train_digits, formulation)
-        hist_train_mse[-1] = final_tr_mse
-        hist_train_acc[-1] = final_tr_acc
+        hist["train_mse"][-1], hist["train_acc"][-1], _, _ = model.evaluate(X_train, Y_train, y_train_digits, formulation)
 
-    elapsed = time.perf_counter() - t_start
     return model, {
-        "train_mse": hist_train_mse,
-        "val_mse": hist_val_mse,
-        "train_acc": hist_train_acc,
-        "val_acc": hist_val_acc,
-        "final_train_mse": hist_train_mse[-1],
-        "final_val_mse": hist_val_mse[-1],
-        "final_train_acc": hist_train_acc[-1],
-        "final_val_acc": hist_val_acc[-1],
-        "best_val_acc": max(hist_val_acc),
+        **hist,
+        "final_train_mse": hist["train_mse"][-1], "final_val_mse": hist["val_mse"][-1],
+        "final_train_acc": hist["train_acc"][-1], "final_val_acc": hist["val_acc"][-1],
+        "best_val_acc": max(hist["val_acc"]),
         "weight_norm": model.weight_frobenius_norm() if not diverged else float("nan"),
-        "total_steps": total_steps,
-        "elapsed_s": elapsed,
-        "diverged": diverged,
+        "total_steps": total_steps, "elapsed_s": time.perf_counter() - t_start, "diverged": diverged,
     }
 
 
@@ -384,49 +269,27 @@ def solve_closed_form_ridge(X_train, Y_train_oh, X_val, Y_val_oh, y_val, weight_
     t0 = time.perf_counter()
     N, k = Y_train_oh.shape
     X_aug = np.hstack([X_train.astype(np.float64), np.ones((N, 1), dtype=np.float64)])
-    Y64 = Y_train_oh.astype(np.float64)
-
     reg_diag = np.ones(X_aug.shape[1], dtype=np.float64)
     reg_diag[-1] = 0.0  # Bias term unpenalized
-    scale = (N * k * weight_decay) / 2.0
 
-    A_mat = X_aug.T @ X_aug + np.diag(scale * reg_diag)
-    B_mat = X_aug.T @ Y64
-    W_aug = np.linalg.solve(A_mat, B_mat)
-
-    W_lin = W_aug[:-1, :]
-    b_lin = W_aug[-1:, :]
-    X_val64 = X_val.astype(np.float64)
-    Y_hat_val = X_val64 @ W_lin + b_lin
+    W_aug = np.linalg.solve(X_aug.T @ X_aug + np.diag((N * k * weight_decay / 2.0) * reg_diag), X_aug.T @ Y_train_oh.astype(np.float64))
+    W_lin, b_lin = W_aug[:-1, :], W_aug[-1:, :]
+    Y_hat_val = X_val.astype(np.float64) @ W_lin + b_lin
     val_mse = float(np.mean((Y_hat_val - Y_val_oh) ** 2))
     val_acc = float(np.mean(np.argmax(Y_hat_val, axis=1) == y_val))
-    elapsed = time.perf_counter() - t0
-    return W_lin, b_lin, val_mse, val_acc, elapsed
+    return W_lin, b_lin, val_mse, val_acc, time.perf_counter() - t0
 
 
 def train_pytorch_mlp_parity(
-    X_train,
-    Y_train,
-    y_train_digits,
-    X_val,
-    Y_val,
-    y_val_digits,
-    layer_dims,
-    batch_size=64,
-    epochs=20,
-    lr=0.2,
-    weight_decay=1e-4,
-    seed=42,
+    X_train, Y_train, y_train_digits, X_val, Y_val, y_val_digits,
+    layer_dims, batch_size=64, epochs=20, lr=0.2, weight_decay=1e-4, seed=42,
 ):
     if not HAS_TORCH:
         return None
 
     # Initialize from identical NumPy weights for exact algorithmic parity comparison
     np_ref = NumPyMLP(layer_dims, activation="relu", seed=seed)
-    layers = []
-    weights_params = []
-    bias_params = []
-
+    layers, weights_params, bias_params = [], [], []
     for l in range(len(layer_dims) - 1):
         lin = nn.Linear(layer_dims[l], layer_dims[l + 1])
         with torch.no_grad():
@@ -441,23 +304,11 @@ def train_pytorch_mlp_parity(
     net = nn.Sequential(*layers)
     criterion = nn.MSELoss(reduction="mean")
     optimizer = torch.optim.SGD(
-        [
-            {"params": weights_params, "weight_decay": weight_decay},
-            {"params": bias_params, "weight_decay": 0.0},
-        ],
-        lr=lr,
+        [{"params": weights_params, "weight_decay": weight_decay}, {"params": bias_params, "weight_decay": 0.0}], lr=lr
     )
-
-    X_tr_t = torch.from_numpy(X_train)
-    Y_tr_t = torch.from_numpy(Y_train)
-    X_va_t = torch.from_numpy(X_val)
-    Y_va_t = torch.from_numpy(Y_val)
-
-    rng = np.random.default_rng(seed + 100)
-    N = X_train.shape[0]
-    hist_val_mse = []
-    hist_val_acc = []
-    t_start = time.perf_counter()
+    X_tr_t, Y_tr_t, X_va_t, Y_va_t = map(torch.from_numpy, (X_train, Y_train, X_val, Y_val))
+    rng, N = np.random.default_rng(seed + 100), X_train.shape[0]
+    hist_val_mse, hist_val_acc, t_start = [], [], time.perf_counter()
 
     for _ in range(epochs):
         perm = rng.permutation(N)
@@ -465,28 +316,19 @@ def train_pytorch_mlp_parity(
         for start in range(0, N, batch_size):
             idx = perm[start : start + batch_size]
             optimizer.zero_grad()
-            out = net(X_tr_t[idx])
-            loss = criterion(out, Y_tr_t[idx])
-            loss.backward()
+            criterion(net(X_tr_t[idx]), Y_tr_t[idx]).backward()
             optimizer.step()
 
         net.eval()
         with torch.no_grad():
             va_out = net(X_va_t)
-            va_mse = float(criterion(va_out, Y_va_t).item())
-            va_preds = torch.argmax(va_out, dim=1).numpy()
-            va_acc = float(np.mean(va_preds == y_val_digits))
-        hist_val_mse.append(va_mse)
-        hist_val_acc.append(va_acc)
+            hist_val_mse.append(float(criterion(va_out, Y_va_t).item()))
+            hist_val_acc.append(float(np.mean(torch.argmax(va_out, dim=1).numpy() == y_val_digits)))
 
-    elapsed = time.perf_counter() - t_start
     return {
-        "val_mse": hist_val_mse,
-        "val_acc": hist_val_acc,
-        "final_val_mse": hist_val_mse[-1],
-        "final_val_acc": hist_val_acc[-1],
-        "best_val_acc": max(hist_val_acc),
-        "elapsed_s": elapsed,
+        "val_mse": hist_val_mse, "val_acc": hist_val_acc,
+        "final_val_mse": hist_val_mse[-1], "final_val_acc": hist_val_acc[-1],
+        "best_val_acc": max(hist_val_acc), "elapsed_s": time.perf_counter() - t_start,
     }
 
 
@@ -500,13 +342,11 @@ def compute_confusion_and_f1(y_true, y_pred, num_classes=10):
 
     per_class = []
     for c in range(num_classes):
-        tp = int(cm[c, c])
-        fp = int(np.sum(cm[:, c]) - tp)
-        fn = int(np.sum(cm[c, :]) - tp)
-        prec = tp / (tp + fp) if (tp + fp) > 0 else 0.0
-        rec = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+        tp, row_sum, col_sum = int(cm[c, c]), int(cm[c, :].sum()), int(cm[:, c].sum())
+        prec = tp / col_sum if col_sum > 0 else 0.0
+        rec = tp / row_sum if row_sum > 0 else 0.0
         f1 = (2.0 * prec * rec / (prec + rec)) if (prec + rec) > 0 else 0.0
-        per_class.append({"digit": c, "precision": prec, "recall": rec, "f1": f1, "support": int(np.sum(cm[c, :]))})
+        per_class.append({"digit": c, "precision": prec, "recall": rec, "f1": f1, "support": row_sum})
     return cm, per_class
 
 
@@ -516,110 +356,82 @@ def compute_confusion_and_f1(y_true, y_pred, num_classes=10):
 def generate_figures(results, cm_test, W_ridge, fig_dir: Path):
     fig_dir.mkdir(parents=True, exist_ok=True)
     plt.rcParams.update({
-        "font.family": "sans-serif",
-        "font.sans-serif": ["Arial", "DejaVu Sans"],
-        "font.size": 10,
-        "axes.titlesize": 11.5,
-        "axes.titleweight": "bold",
-        "axes.labelsize": 10.5,
-        "axes.edgecolor": "#cbd5e1",
-        "axes.linewidth": 1.1,
-        "grid.color": "#cbd5e1",
-        "grid.linewidth": 0.65,
-        "grid.alpha": 0.75,
-        "legend.frameon": True,
-        "legend.edgecolor": "#cbd5e1",
-        "legend.fontsize": 8.6,
-        "figure.facecolor": "white",
-        "axes.facecolor": "white",
+        "font.family": "sans-serif", "font.sans-serif": ["Arial", "DejaVu Sans"], "font.size": 10,
+        "axes.titlesize": 11.5, "axes.titleweight": "bold", "axes.labelsize": 10.5,
+        "axes.edgecolor": "#cbd5e1", "axes.linewidth": 1.1, "grid.color": "#cbd5e1",
+        "grid.linewidth": 0.65, "grid.alpha": 0.75, "legend.frameon": True,
+        "legend.edgecolor": "#cbd5e1", "legend.fontsize": 8.6,
+        "figure.facecolor": "white", "axes.facecolor": "white",
     })
+    C_NAVY, C_BLUE, C_RED, C_GREEN, C_PURPLE, C_AMBER = "#1e3a8a", "#2563eb", "#dc2626", "#10b981", "#7c3aed", "#f59e0b"
 
-    C_NAVY, C_BLUE, C_RED, C_GREEN, C_PURPLE, C_AMBER = (
-        "#1e3a8a", "#2563eb", "#dc2626", "#10b981", "#7c3aed", "#f59e0b"
-    )
+    def style_ax(ax, title, xlabel="", ylabel="", ylim=None, grid_axis="both", legend_kw=None):
+        ax.set(title=title, xlabel=xlabel, ylabel=ylabel)
+        if ylim is not None:
+            ax.set_ylim(*ylim)
+        ax.grid(True, axis=grid_axis)
+        if legend_kw is not None:
+            ax.legend(**legend_kw)
+
+    def label_bars(ax, bars, labels, offset, fs):
+        for bar, lbl in zip(bars, labels):
+            ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + offset, lbl, ha="center", va="bottom", fontsize=fs, fontweight="bold")
+
+    def save_fig(name):
+        plt.tight_layout()
+        plt.savefig(fig_dir / name, dpi=300)
+        plt.close()
 
     # -------------------------------------------------------------------------
     # Figure 1: Exp 1 (SGD vs Full-Batch GD) & Exp 2 (One-Hot vs Scalar MSE)
     # -------------------------------------------------------------------------
-    exp1 = results["exp1"]
-    exp2 = results["exp2"]
+    exp1, exp2 = results["exp1"], results["exp2"]
     fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(13.5, 4.1), dpi=300)
-
     ep1 = np.arange(1, len(exp1["sgd_mlp"]["val_mse"]) + 1)
-    ax1.plot(ep1, exp1["sgd_mlp"]["val_mse"], "-", color=C_BLUE, lw=2.1, label=f"Mini-Batch SGD (B=64): {exp1['sgd_mlp']['final_val_mse']:.4f}")
-    ax1.plot(ep1, exp1["gd_mlp"]["val_mse"], "--", color=C_RED, lw=2.1, label=f"Full-Batch GD (B=5000): {exp1['gd_mlp']['final_val_mse']:.4f}")
-    ax1.plot(ep1, exp1["sgd_lin"]["val_mse"], ":", color=C_GREEN, lw=1.8, label="Linear SGD (B=64)")
-    ax1.plot(ep1, exp1["gd_lin"]["val_mse"], "-.", color=C_AMBER, lw=1.8, label="Linear GD (B=5000)")
-    ax1.set_title("Exp 1: Validation MSE (5,000 Subset)")
-    ax1.set_xlabel("Epoch")
-    ax1.set_ylabel("Validation MSE")
-    ax1.grid(True)
-    ax1.legend(loc="upper right", fontsize=7.8)
+    exp1_curves = [
+        ("sgd_mlp", "-", C_BLUE, 2.1, f"Mini-Batch SGD (B=64): {exp1['sgd_mlp']['final_val_mse']:.4f}", f"MLP SGD (B=64): {exp1['sgd_mlp']['final_val_acc']*100:.2f}%"),
+        ("gd_mlp", "--", C_RED, 2.1, f"Full-Batch GD (B=5000): {exp1['gd_mlp']['final_val_mse']:.4f}", f"MLP GD (B=5000): {exp1['gd_mlp']['final_val_acc']*100:.2f}%"),
+        ("sgd_lin", ":", C_GREEN, 1.8, "Linear SGD (B=64)", f"Linear SGD: {exp1['sgd_lin']['final_val_acc']*100:.2f}%"),
+        ("gd_lin", "-.", C_AMBER, 1.8, "Linear GD (B=5000)", f"Linear GD: {exp1['gd_lin']['final_val_acc']*100:.2f}%"),
+    ]
+    for key, ls, col, lw, lbl_mse, lbl_acc in exp1_curves:
+        ax1.plot(ep1, exp1[key]["val_mse"], ls, color=col, lw=lw, label=lbl_mse)
+        ax2.plot(ep1, np.array(exp1[key]["val_acc"]) * 100, ls, color=col, lw=lw, label=lbl_acc)
+    style_ax(ax1, "Exp 1: Validation MSE (5,000 Subset)", "Epoch", "Validation MSE", legend_kw={"loc": "upper right", "fontsize": 7.8})
+    style_ax(ax2, f"Exp 1: Validation Accuracy ({len(ep1)} Epochs)", "Epoch", "Validation Accuracy (%)", legend_kw={"loc": "lower right", "fontsize": 7.8})
 
-    ax2.plot(ep1, np.array(exp1["sgd_mlp"]["val_acc"]) * 100, "-", color=C_BLUE, lw=2.1, label=f"MLP SGD (B=64): {exp1['sgd_mlp']['final_val_acc']*100:.2f}%")
-    ax2.plot(ep1, np.array(exp1["gd_mlp"]["val_acc"]) * 100, "--", color=C_RED, lw=2.1, label=f"MLP GD (B=5000): {exp1['gd_mlp']['final_val_acc']*100:.2f}%")
-    ax2.plot(ep1, np.array(exp1["sgd_lin"]["val_acc"]) * 100, ":", color=C_GREEN, lw=1.8, label=f"Linear SGD: {exp1['sgd_lin']['final_val_acc']*100:.2f}%")
-    ax2.plot(ep1, np.array(exp1["gd_lin"]["val_acc"]) * 100, "-.", color=C_AMBER, lw=1.8, label=f"Linear GD: {exp1['gd_lin']['final_val_acc']*100:.2f}%")
-    ax2.set_title(f"Exp 1: Validation Accuracy ({len(ep1)} Epochs)")
-    ax2.set_xlabel("Epoch")
-    ax2.set_ylabel("Validation Accuracy (%)")
-    ax2.grid(True)
-    ax2.legend(loc="lower right", fontsize=7.8)
-
-    labels2 = ["Linear\n[784, 10/1]", "1-Layer MLP\n[784, 128, 10/1]"]
-    x2 = np.arange(len(labels2))
-    w2 = 0.34
+    x2, w2 = np.arange(2), 0.34
     oh_accs = [exp2["lin_oh"]["final_val_acc"] * 100, exp2["mlp_oh"]["final_val_acc"] * 100]
     sc_accs = [exp2["lin_sc"]["final_val_acc"] * 100, exp2["mlp_sc"]["final_val_acc"] * 100]
     b1 = ax3.bar(x2 - w2 / 2, oh_accs, width=w2, color=C_NAVY, label="Formulation A: One-Hot (10D)")
     b2 = ax3.bar(x2 + w2 / 2, sc_accs, width=w2, color=C_RED, label="Formulation B: Scalar (1D)")
-    for bar, val in zip(list(b1) + list(b2), oh_accs + sc_accs):
-        ax3.text(bar.get_x() + bar.get_width() / 2, val + 1.5, f"{val:.1f}%", ha="center", va="bottom", fontsize=8.8, fontweight="bold")
-    ax3.set_ylim(0, 110)
-    ax3.set_xticks(x2)
-    ax3.set_xticklabels(labels2)
-    ax3.set_title("Exp 2: One-Hot vs Scalar Regression")
-    ax3.set_ylabel("Validation Accuracy (%)")
-    ax3.grid(True, axis="y")
-    ax3.legend(loc="upper left", fontsize=8.0)
-
-    plt.tight_layout()
-    plt.savefig(fig_dir / "fig_a2_problem6_optim.png", dpi=300)
-    plt.close()
+    label_bars(ax3, list(b1) + list(b2), [f"{v:.1f}%" for v in oh_accs + sc_accs], 1.5, 8.8)
+    ax3.set(xticks=x2, xticklabels=["Linear\n[784, 10/1]", "1-Layer MLP\n[784, 128, 10/1]"])
+    style_ax(ax3, "Exp 2: One-Hot vs Scalar Regression", ylabel="Validation Accuracy (%)", ylim=(0, 110), grid_axis="y", legend_kw={"loc": "upper left", "fontsize": 8.0})
+    save_fig("fig_a2_problem6_optim.png")
 
     # -------------------------------------------------------------------------
     # Figure 2: Exp 3 (Depth, ReLU vs Tanh, LR Sweep) & Exp 4 (Weight Decay)
     # -------------------------------------------------------------------------
-    exp3 = results["exp3"]
-    exp4 = results["exp4"]
+    exp3, exp4 = results["exp3"], results["exp4"]
     fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(13.5, 4.1), dpi=300)
-
     ep3 = np.arange(1, len(exp3["arch_0_lin"]["val_acc"]) + 1)
-    ax1.plot(ep3, np.array(exp3["arch_0_lin"]["val_acc"]) * 100, "k--", lw=1.8, label=f"0-Hidden [784,10]: {exp3['arch_0_lin']['best_val_acc']*100:.2f}%")
-    ax1.plot(ep3, np.array(exp3["arch_1_relu"]["val_acc"]) * 100, "-", color=C_BLUE, lw=2.0, label=f"1-Hidden ReLU: {exp3['arch_1_relu']['best_val_acc']*100:.2f}%")
-    ax1.plot(ep3, np.array(exp3["arch_1_tanh"]["val_acc"]) * 100, ":", color=C_AMBER, lw=2.0, label=f"1-Hidden Tanh: {exp3['arch_1_tanh']['best_val_acc']*100:.2f}%")
-    ax1.plot(ep3, np.array(exp3["arch_2_relu"]["val_acc"]) * 100, "-", color=C_GREEN, lw=2.2, label=f"2-Hidden ReLU: {exp3['arch_2_relu']['best_val_acc']*100:.2f}%")
-    ax1.plot(ep3, np.array(exp3["arch_2_tanh"]["val_acc"]) * 100, "-.", color=C_PURPLE, lw=2.0, label=f"2-Hidden Tanh: {exp3['arch_2_tanh']['best_val_acc']*100:.2f}%")
-    ax1.set_title("Exp 3a: Depth & Activation (50k Train)")
-    ax1.set_xlabel("Epoch")
-    ax1.set_ylabel("Validation Accuracy (%)")
-    ax1.set_ylim(81, 99.5)
-    ax1.grid(True)
-    ax1.legend(loc="center right", bbox_to_anchor=(0.99, 0.38), fontsize=7.5)
+    for key, ls, col, lw, name in [
+        ("arch_0_lin", "--", "k", 1.8, "0-Hidden [784,10]"),
+        ("arch_1_relu", "-", C_BLUE, 2.0, "1-Hidden ReLU"),
+        ("arch_1_tanh", ":", C_AMBER, 2.0, "1-Hidden Tanh"),
+        ("arch_2_relu", "-", C_GREEN, 2.2, "2-Hidden ReLU"),
+        ("arch_2_tanh", "-.", C_PURPLE, 2.0, "2-Hidden Tanh"),
+    ]:
+        ax1.plot(ep3, np.array(exp3[key]["val_acc"]) * 100, ls, color=col, lw=lw, label=f"{name}: {exp3[key]['best_val_acc']*100:.2f}%")
+    style_ax(ax1, "Exp 3a: Depth & Activation (50k Train)", "Epoch", "Validation Accuracy (%)", ylim=(81, 99.5),
+             legend_kw={"loc": "center right", "bbox_to_anchor": (0.99, 0.38), "fontsize": 7.5})
 
     lr_entries = exp3["lr_sweep"]
-    lr_labels = [str(e["lr"]) for e in lr_entries]
-    lr_accs = [e["best_val_acc"] * 100 for e in lr_entries]
-    lr_cols = [C_RED if e["diverged"] else C_BLUE for e in lr_entries]
-    bars_lr = ax2.bar(lr_labels, lr_accs, color=lr_cols, width=0.55)
-    for bar, e in zip(bars_lr, lr_entries):
-        lbl = "Diverged" if e["diverged"] else f"{e['best_val_acc']*100:.2f}%"
-        ax2.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + 1.2, lbl, ha="center", va="bottom", fontsize=8.2, fontweight="bold")
-    ax2.set_ylim(0, 108)
-    ax2.set_title("Exp 3b: Learning Rate Sweep [784,128,64,10]")
-    ax2.set_xlabel("Learning Rate alpha")
-    ax2.set_ylabel("Best Validation Accuracy (%)")
-    ax2.grid(True, axis="y")
+    bars_lr = ax2.bar([str(e["lr"]) for e in lr_entries], [e["best_val_acc"] * 100 for e in lr_entries],
+                      color=[C_RED if e["diverged"] else C_BLUE for e in lr_entries], width=0.55)
+    label_bars(ax2, bars_lr, ["Diverged" if e["diverged"] else f"{e['best_val_acc']*100:.2f}%" for e in lr_entries], 1.2, 8.2)
+    style_ax(ax2, "Exp 3b: Learning Rate Sweep [784,128,64,10]", "Learning Rate alpha", "Best Validation Accuracy (%)", ylim=(0, 108), grid_axis="y")
 
     wd_entries = exp4["wd_sweep"]
     wd_labels = [f"{e['weight_decay']:.0e}" if e["weight_decay"] > 0 else "0" for e in wd_entries]
@@ -627,76 +439,47 @@ def generate_figures(results, cm_test, W_ridge, fig_dir: Path):
     va_acc_wd = [e["final_val_acc"] * 100 for e in wd_entries]
     ax3.plot(wd_labels, tr_acc_wd, "o--", color=C_RED, lw=1.9, ms=6, label="Train Accuracy (%)")
     ax3.plot(wd_labels, va_acc_wd, "s-", color=C_NAVY, lw=2.2, ms=6, label="Validation Accuracy (%)")
-    for x_i, (ta, va) in enumerate(zip(tr_acc_wd, va_acc_wd)):
-        x_off = x_i - 0.14 if x_i >= 3 else x_i
-        y_off = va - 0.65
-        ax3.text(x_off, y_off, f"{va:.2f}%", ha="center", va="top", fontsize=7.8, fontweight="bold", color=C_NAVY)
-    ax3.set_ylim(87.2, 99.2)
-    ax3.set_title("Exp 4: L2 Weight Decay Regularization")
-    ax3.set_xlabel("Weight Decay lambda")
-    ax3.set_ylabel("Accuracy (%)")
-    ax3.grid(True)
-    ax3.legend(loc="lower left", fontsize=8.2)
-
-    plt.tight_layout()
-    plt.savefig(fig_dir / "fig_a2_problem6_arch_reg.png", dpi=300)
-    plt.close()
+    for x_i, va in enumerate(va_acc_wd):
+        ax3.text(x_i - 0.14 if x_i >= 3 else x_i, va - 0.65, f"{va:.2f}%", ha="center", va="top", fontsize=7.8, fontweight="bold", color=C_NAVY)
+    style_ax(ax3, "Exp 4: L2 Weight Decay Regularization", "Weight Decay lambda", "Accuracy (%)", ylim=(87.2, 99.2), legend_kw={"loc": "lower left", "fontsize": 8.2})
+    save_fig("fig_a2_problem6_arch_reg.png")
 
     # -------------------------------------------------------------------------
     # Figure 3: Exp 5 Bonus (NumPy vs PyTorch vs Momentum+Cosine) + Test CM + Templates
     # -------------------------------------------------------------------------
     exp5 = results["exp5"]
-    fig = plt.figure(figsize=(13.6, 4.3), dpi=300)
+    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(13.6, 4.3), dpi=300)
+    for key, fmt, col, lw, ms, name in [
+        ("numpy_vanilla", "o-", C_BLUE, 2.0, 4, "NumPy Vanilla SGD"),
+        ("pytorch_vanilla", "x--", C_RED, 1.8, 5, "PyTorch SGD"),
+        ("numpy_momentum_cosine", "s-", C_GREEN, 2.1, 4, "NumPy Mom.+Cosine"),
+    ]:
+        if exp5.get(key) is not None:
+            ep = np.arange(1, len(exp5[key]["val_acc"]) + 1)
+            ax1.plot(ep, np.array(exp5[key]["val_acc"]) * 100, fmt, color=col, lw=lw, ms=ms, label=f"{name} ({exp5[key]['best_val_acc']*100:.2f}%)")
+    style_ax(ax1, "Exp 5 (Bonus): NumPy vs PyTorch vs Momentum", "Epoch", "Validation Accuracy (%)", ylim=(93.0, 99.0), legend_kw={"loc": "lower right", "fontsize": 7.6})
 
-    ax1 = fig.add_subplot(1, 3, 1)
-    ep5 = np.arange(1, len(exp5["numpy_vanilla"]["val_acc"]) + 1)
-    ax1.plot(ep5, np.array(exp5["numpy_vanilla"]["val_acc"]) * 100, "o-", color=C_BLUE, lw=2.0, ms=4, label=f"NumPy Vanilla SGD ({exp5['numpy_vanilla']['best_val_acc']*100:.2f}%)")
-    if exp5.get("pytorch_vanilla") is not None:
-        ax1.plot(ep5, np.array(exp5["pytorch_vanilla"]["val_acc"]) * 100, "x--", color=C_RED, lw=1.8, ms=5, label=f"PyTorch SGD ({exp5['pytorch_vanilla']['best_val_acc']*100:.2f}%)")
-    ep_mom = np.arange(1, len(exp5["numpy_momentum_cosine"]["val_acc"]) + 1)
-    ax1.plot(ep_mom, np.array(exp5["numpy_momentum_cosine"]["val_acc"]) * 100, "s-", color=C_GREEN, lw=2.1, ms=4, label=f"NumPy Mom.+Cosine ({exp5['numpy_momentum_cosine']['best_val_acc']*100:.2f}%)")
-    ax1.set_title("Exp 5 (Bonus): NumPy vs PyTorch vs Momentum")
-    ax1.set_xlabel("Epoch")
-    ax1.set_ylabel("Validation Accuracy (%)")
-    ax1.set_ylim(93.0, 99.0)
-    ax1.grid(True)
-    ax1.legend(loc="lower right", fontsize=7.6)
-
-    ax2 = fig.add_subplot(1, 3, 2)
-    im = ax2.imshow(cm_test, cmap="Blues", aspect="auto")
-    ax2.set_title(f"Held-Out Test Confusion Matrix (Acc = {results['final_test']['best_mlp']['test_acc']*100:.2f}%)")
-    ax2.set_xlabel("Predicted Digit")
-    ax2.set_ylabel("True Digit")
-    ax2.set_xticks(range(10))
-    ax2.set_yticks(range(10))
+    ax2.imshow(cm_test, cmap="Blues", aspect="auto")
+    ax2.set(title=f"Held-Out Test Confusion Matrix (Acc = {results['final_test']['best_mlp']['test_acc']*100:.2f}%)",
+            xlabel="Predicted Digit", ylabel="True Digit", xticks=range(10), yticks=range(10))
     thresh = cm_test.max() * 0.5
     for i in range(10):
         for j in range(10):
-            val = cm_test[i, j]
-            ax2.text(j, i, f"{val}", ha="center", va="center", fontsize=6.8, color="white" if val > thresh else "#0f172a")
+            ax2.text(j, i, f"{cm_test[i, j]}", ha="center", va="center", fontsize=6.8, color="white" if cm_test[i, j] > thresh else "#0f172a")
 
-    ax3 = fig.add_subplot(1, 3, 3)
     # Build 2x5 mosaic of the 28x28 learned linear Ridge weight templates for digits 0..9
-    mosaic = np.zeros((2 * 28, 5 * 28))
-    vmax = np.percentile(np.abs(W_ridge), 99)
+    mosaic, vmax = np.zeros((2 * 28, 5 * 28)), np.percentile(np.abs(W_ridge), 99)
     for d in range(10):
         r, c = divmod(d, 5)
         mosaic[r * 28 : (r + 1) * 28, c * 28 : (c + 1) * 28] = W_ridge[:, d].reshape(28, 28)
-    ax3.imshow(mosaic, cmap="RdBu_r", vmin=-vmax, vmax=vmax)
-    for d in range(10):
-        r, c = divmod(d, 5)
         ax3.text(c * 28 + 2, r * 28 + 6, str(d), color="black", fontsize=8.5, fontweight="bold",
                  bbox=dict(boxstyle="round,pad=0.12", facecolor="white", alpha=0.8, edgecolor="none"))
+    ax3.imshow(mosaic, cmap="RdBu_r", vmin=-vmax, vmax=vmax)
     for c_line in range(1, 5):
         ax3.axvline(c_line * 28 - 0.5, color="#334155", lw=0.8)
     ax3.axhline(28 - 0.5, color="#334155", lw=0.8)
-    ax3.set_xticks([])
-    ax3.set_yticks([])
-    ax3.set_title("Learned Linear Weight Templates (Digits 0-9)")
-
-    plt.tight_layout()
-    plt.savefig(fig_dir / "fig_a2_problem6_bonus_test.png", dpi=300)
-    plt.close()
+    ax3.set(xticks=[], yticks=[], title="Learned Linear Weight Templates (Digits 0-9)")
+    save_fig("fig_a2_problem6_bonus_test.png")
 
 
 # =============================================================================
@@ -719,34 +502,23 @@ def main():
 
     results = {"meta": {"pytorch_available": HAS_TORCH, "class_counts_train": data["class_counts_train"]}}
 
+    def run(dims, split="train", formulation="onehot", **kw):
+        yk = "oh" if formulation == "onehot" else "sc"
+        return train_numpy_mlp(
+            data[f"X_{split}"], data[f"Y_{split}_{yk}"], data[f"y_{split}"],
+            data["X_val"], data[f"Y_val_{yk}"], data["y_val"],
+            dims, formulation=formulation, **kw,
+        )
+
     # -------------------------------------------------------------------------
     # Experiment 1: Mini-Batch SGD (B=64) vs Full-Batch GD (B=5000)
     # -------------------------------------------------------------------------
     print("\n--- Experiment 1: Mini-Batch SGD (B=64) vs Full-Batch GD (B=5000) [5k Subset, 35 Epochs] ---")
-    _, exp1_sgd_mlp = train_numpy_mlp(
-        data["X_sub"], data["Y_sub_oh"], data["y_sub"],
-        data["X_val"], data["Y_val_oh"], data["y_val"],
-        [784, 128, 10], activation="relu", batch_size=64, epochs=35, lr=0.2, seed=42
-    )
-    _, exp1_gd_mlp = train_numpy_mlp(
-        data["X_sub"], data["Y_sub_oh"], data["y_sub"],
-        data["X_val"], data["Y_val_oh"], data["y_val"],
-        [784, 128, 10], activation="relu", batch_size=5000, epochs=35, lr=0.2, seed=42
-    )
-    _, exp1_sgd_lin = train_numpy_mlp(
-        data["X_sub"], data["Y_sub_oh"], data["y_sub"],
-        data["X_val"], data["Y_val_oh"], data["y_val"],
-        [784, 10], activation="relu", batch_size=64, epochs=35, lr=0.2, seed=42
-    )
-    _, exp1_gd_lin = train_numpy_mlp(
-        data["X_sub"], data["Y_sub_oh"], data["y_sub"],
-        data["X_val"], data["Y_val_oh"], data["y_val"],
-        [784, 10], activation="relu", batch_size=5000, epochs=35, lr=0.2, seed=42
-    )
-    results["exp1"] = {
-        "sgd_mlp": exp1_sgd_mlp, "gd_mlp": exp1_gd_mlp,
-        "sgd_lin": exp1_sgd_lin, "gd_lin": exp1_gd_lin,
-    }
+    exp1_cfg = [
+        ("sgd_mlp", [784, 128, 10], 64), ("gd_mlp", [784, 128, 10], 5000),
+        ("sgd_lin", [784, 10], 64),      ("gd_lin", [784, 10], 5000),
+    ]
+    results["exp1"] = {k: run(d, split="sub", batch_size=bs, epochs=35, lr=0.2)[1] for k, d, bs in exp1_cfg}
     for name, m in results["exp1"].items():
         print(f"  {name:10s} | Steps={m['total_steps']:4d} | Val MSE={m['final_val_mse']:.5f} | Val Acc={m['final_val_acc']*100:6.2f}% | Time={m['elapsed_s']:.2f}s")
 
@@ -754,30 +526,11 @@ def main():
     # Experiment 2: Formulation A (One-Hot 10D) vs Formulation B (Scalar 1D)
     # -------------------------------------------------------------------------
     print("\n--- Experiment 2: Formulation A (One-Hot 10D) vs Formulation B (Scalar 1D) [50k Train, 15 Epochs] ---")
-    _, exp2_lin_oh = train_numpy_mlp(
-        data["X_train"], data["Y_train_oh"], data["y_train"],
-        data["X_val"], data["Y_val_oh"], data["y_val"],
-        [784, 10], batch_size=64, epochs=15, lr=0.1, formulation="onehot", seed=42
-    )
-    _, exp2_lin_sc = train_numpy_mlp(
-        data["X_train"], data["Y_train_sc"], data["y_train"],
-        data["X_val"], data["Y_val_sc"], data["y_val"],
-        [784, 1], batch_size=64, epochs=15, lr=0.005, formulation="scalar", seed=42
-    )
-    _, exp2_mlp_oh = train_numpy_mlp(
-        data["X_train"], data["Y_train_oh"], data["y_train"],
-        data["X_val"], data["Y_val_oh"], data["y_val"],
-        [784, 128, 10], activation="relu", batch_size=64, epochs=15, lr=0.2, formulation="onehot", seed=42
-    )
-    _, exp2_mlp_sc = train_numpy_mlp(
-        data["X_train"], data["Y_train_sc"], data["y_train"],
-        data["X_val"], data["Y_val_sc"], data["y_val"],
-        [784, 128, 1], activation="relu", batch_size=64, epochs=15, lr=0.005, formulation="scalar", seed=42
-    )
-    results["exp2"] = {
-        "lin_oh": exp2_lin_oh, "lin_sc": exp2_lin_sc,
-        "mlp_oh": exp2_mlp_oh, "mlp_sc": exp2_mlp_sc,
-    }
+    exp2_cfg = [
+        ("lin_oh", [784, 10], 0.1, "onehot"),      ("lin_sc", [784, 1], 0.005, "scalar"),
+        ("mlp_oh", [784, 128, 10], 0.2, "onehot"), ("mlp_sc", [784, 128, 1], 0.005, "scalar"),
+    ]
+    results["exp2"] = {k: run(d, epochs=15, lr=lr, formulation=f)[1] for k, d, lr, f in exp2_cfg}
     for name, m in results["exp2"].items():
         print(f"  {name:10s} | Val MSE={m['final_val_mse']:.5f} | Val Acc={m['final_val_acc']*100:6.2f}% | Time={m['elapsed_s']:.2f}s")
 
@@ -785,52 +538,23 @@ def main():
     # Experiment 3: Depth (0, 1, 2 Hidden), ReLU vs Tanh & Learning Rate Sweep
     # -------------------------------------------------------------------------
     print("\n--- Experiment 3: Network Depth, ReLU vs Tanh & Learning Rate Exploration [50k Train] ---")
-    m_0lin, exp3_0lin = train_numpy_mlp(
-        data["X_train"], data["Y_train_oh"], data["y_train"],
-        data["X_val"], data["Y_val_oh"], data["y_val"],
-        [784, 10], batch_size=64, epochs=18, lr=0.1, seed=42
-    )
-    m_1relu, exp3_1relu = train_numpy_mlp(
-        data["X_train"], data["Y_train_oh"], data["y_train"],
-        data["X_val"], data["Y_val_oh"], data["y_val"],
-        [784, 128, 10], activation="relu", batch_size=64, epochs=18, lr=0.2, seed=42
-    )
-    _, exp3_1tanh = train_numpy_mlp(
-        data["X_train"], data["Y_train_oh"], data["y_train"],
-        data["X_val"], data["Y_val_oh"], data["y_val"],
-        [784, 128, 10], activation="tanh", batch_size=64, epochs=18, lr=0.2, seed=42
-    )
-    _, exp3_2relu = train_numpy_mlp(
-        data["X_train"], data["Y_train_oh"], data["y_train"],
-        data["X_val"], data["Y_val_oh"], data["y_val"],
-        [784, 128, 64, 10], activation="relu", batch_size=64, epochs=18, lr=0.2, seed=42
-    )
-    _, exp3_2tanh = train_numpy_mlp(
-        data["X_train"], data["Y_train_oh"], data["y_train"],
-        data["X_val"], data["Y_val_oh"], data["y_val"],
-        [784, 128, 64, 10], activation="tanh", batch_size=64, epochs=18, lr=0.2, seed=42
-    )
+    exp3_cfg = [
+        ("arch_0_lin", [784, 10], "relu", 0.1),
+        ("arch_1_relu", [784, 128, 10], "relu", 0.2),     ("arch_1_tanh", [784, 128, 10], "tanh", 0.2),
+        ("arch_2_relu", [784, 128, 64, 10], "relu", 0.2), ("arch_2_tanh", [784, 128, 64, 10], "tanh", 0.2),
+    ]
+    exp3_runs = {k: run(d, activation=act, epochs=18, lr=lr) for k, d, act, lr in exp3_cfg}
+    m_0lin, m_1relu = exp3_runs["arch_0_lin"][0], exp3_runs["arch_1_relu"][0]
 
     lr_sweep = []
     for alpha in [0.01, 0.05, 0.2, 0.5, 2.0]:
-        _, m_lr = train_numpy_mlp(
-            data["X_train"], data["Y_train_oh"], data["y_train"],
-            data["X_val"], data["Y_val_oh"], data["y_val"],
-            [784, 128, 64, 10], activation="relu", batch_size=64, epochs=10, lr=alpha, seed=42
-        )
+        _, m_lr = run([784, 128, 64, 10], epochs=10, lr=alpha)
         m_lr["lr"] = alpha
         lr_sweep.append(m_lr)
         print(f"  LR={alpha:5.2f} | Best Val Acc={m_lr['best_val_acc']*100:6.2f}% | Final Val MSE={m_lr['final_val_mse']:.5f} | Diverged={m_lr['diverged']}")
 
-    results["exp3"] = {
-        "arch_0_lin": exp3_0lin,
-        "arch_1_relu": exp3_1relu,
-        "arch_1_tanh": exp3_1tanh,
-        "arch_2_relu": exp3_2relu,
-        "arch_2_tanh": exp3_2tanh,
-        "lr_sweep": lr_sweep,
-    }
-    for name in ["arch_0_lin", "arch_1_relu", "arch_1_tanh", "arch_2_relu", "arch_2_tanh"]:
+    results["exp3"] = {**{k: v[1] for k, v in exp3_runs.items()}, "lr_sweep": lr_sweep}
+    for name in [k for k, *_ in exp3_cfg]:
         m = results["exp3"][name]
         print(f"  {name:12s} | Val MSE={m['final_val_mse']:.5f} | Best Val Acc={m['best_val_acc']*100:6.2f}% | Time={m['elapsed_s']:.2f}s")
 
@@ -840,11 +564,7 @@ def main():
     print("\n--- Experiment 4: L2 Weight Decay Regularization [784, 128, 64, 10] ---")
     wd_sweep = []
     for wd in [0.0, 1e-4, 5e-4, 1e-3, 5e-3]:
-        _, m_wd = train_numpy_mlp(
-            data["X_train"], data["Y_train_oh"], data["y_train"],
-            data["X_val"], data["Y_val_oh"], data["y_val"],
-            [784, 128, 64, 10], activation="relu", batch_size=64, epochs=15, lr=0.2, weight_decay=wd, seed=42
-        )
+        _, m_wd = run([784, 128, 64, 10], epochs=15, lr=0.2, weight_decay=wd)
         m_wd["weight_decay"] = wd
         m_wd["gen_gap_acc"] = m_wd["final_train_acc"] - m_wd["final_val_acc"]
         wd_sweep.append(m_wd)
@@ -853,40 +573,28 @@ def main():
     results["exp4"] = {"wd_sweep": wd_sweep}
 
     # Pick best validation weight decay for bonus & final test model
-    best_wd_entry = max(wd_sweep, key=lambda e: e["best_val_acc"])
-    best_wd = best_wd_entry["weight_decay"]
+    best_wd = max(wd_sweep, key=lambda e: e["best_val_acc"])["weight_decay"]
 
     # -------------------------------------------------------------------------
     # Experiment 5 (Bonus): NumPy vs PyTorch, Closed-Form Ridge, Momentum+Cosine
     # -------------------------------------------------------------------------
     print("\n--- Experiment 5 (Bonus): Method Comparison & Creative Upgrades ---")
-    _, exp5_np = train_numpy_mlp(
-        data["X_train"], data["Y_train_oh"], data["y_train"],
-        data["X_val"], data["Y_val_oh"], data["y_val"],
-        [784, 128, 64, 10], activation="relu", batch_size=64, epochs=12, lr=0.2, weight_decay=1e-4, seed=42
-    )
+    _, exp5_np = run([784, 128, 64, 10], epochs=12, lr=0.2, weight_decay=1e-4)
     exp5_pt = train_pytorch_mlp_parity(
         data["X_train"], data["Y_train_oh"], data["y_train"],
         data["X_val"], data["Y_val_oh"], data["y_val"],
-        [784, 128, 64, 10], batch_size=64, epochs=12, lr=0.2, weight_decay=1e-4, seed=42
+        [784, 128, 64, 10], batch_size=64, epochs=12, lr=0.2, weight_decay=1e-4, seed=42,
     )
     W_ridge, b_ridge, ridge_val_mse, ridge_val_acc, ridge_time = solve_closed_form_ridge(
         data["X_train"], data["Y_train_oh"], data["X_val"], data["Y_val_oh"], data["y_val"], weight_decay=1e-4
     )
-    m_best_mlp, exp5_mom_cos = train_numpy_mlp(
-        data["X_train"], data["Y_train_oh"], data["y_train"],
-        data["X_val"], data["Y_val_oh"], data["y_val"],
-        [784, 128, 64, 10], activation="relu", batch_size=64, epochs=20, lr=0.15,
-        weight_decay=best_wd, momentum=0.9, cosine_lr=True, seed=42
+    m_best_mlp, exp5_mom_cos = run(
+        [784, 128, 64, 10], epochs=20, lr=0.15, weight_decay=best_wd, momentum=0.9, cosine_lr=True
     )
     results["exp5"] = {
-        "numpy_vanilla": exp5_np,
-        "pytorch_vanilla": exp5_pt,
-        "closed_form_ridge": {
-            "val_mse": ridge_val_mse, "val_acc": ridge_val_acc, "elapsed_s": ridge_time
-        },
-        "numpy_momentum_cosine": exp5_mom_cos,
-        "selected_weight_decay": best_wd,
+        "numpy_vanilla": exp5_np, "pytorch_vanilla": exp5_pt,
+        "closed_form_ridge": {"val_mse": ridge_val_mse, "val_acc": ridge_val_acc, "elapsed_s": ridge_time},
+        "numpy_momentum_cosine": exp5_mom_cos, "selected_weight_decay": best_wd,
     }
     print(f"  NumPy Vanilla SGD (12 ep)   | Val MSE={exp5_np['final_val_mse']:.5f} | Val Acc={exp5_np['final_val_acc']*100:6.2f}% | Time={exp5_np['elapsed_s']:.2f}s")
     if exp5_pt is not None:
@@ -898,30 +606,30 @@ def main():
     # Final Evaluation on Untouched 10,000 Held-Out Test Set (EVALUATED ONCE)
     # -------------------------------------------------------------------------
     print("\n--- Final Evaluation on Untouched 10,000 Held-Out Test Images (Evaluated ONCE) ---")
-    test_0_mse, test_0_acc, _, _ = m_0lin.evaluate(data["X_test"], data["Y_test_oh"], data["y_test"], "onehot")
-    test_1_mse, test_1_acc, _, _ = m_1relu.evaluate(data["X_test"], data["Y_test_oh"], data["y_test"], "onehot")
-    test_best_mse, test_best_acc, test_best_preds, _ = m_best_mlp.evaluate(data["X_test"], data["Y_test_oh"], data["y_test"], "onehot")
-
+    test_eval = {
+        k: m.evaluate(data["X_test"], data["Y_test_oh"], data["y_test"], "onehot")
+        for k, m in [("linear_sgd", m_0lin), ("mlp_1hidden_relu", m_1relu), ("best_mlp", m_best_mlp)]
+    }
     Y_test_ridge = data["X_test"].astype(np.float64) @ W_ridge + b_ridge
     test_ridge_mse = float(np.mean((Y_test_ridge - data["Y_test_oh"]) ** 2))
     test_ridge_acc = float(np.mean(np.argmax(Y_test_ridge, axis=1) == data["y_test"]))
 
-    cm_test, per_class_test = compute_confusion_and_f1(data["y_test"], test_best_preds)
+    cm_test, per_class_test = compute_confusion_and_f1(data["y_test"], test_eval["best_mlp"][2])
     results["final_test"] = {
-        "linear_sgd": {"test_mse": test_0_mse, "test_acc": test_0_acc},
+        "linear_sgd": {"test_mse": test_eval["linear_sgd"][0], "test_acc": test_eval["linear_sgd"][1]},
         "linear_ridge": {"test_mse": test_ridge_mse, "test_acc": test_ridge_acc},
-        "mlp_1hidden_relu": {"test_mse": test_1_mse, "test_acc": test_1_acc},
-        "best_mlp": {
-            "test_mse": test_best_mse,
-            "test_acc": test_best_acc,
-            "confusion_matrix": cm_test.tolist(),
-            "per_class": per_class_test,
-        },
+        "mlp_1hidden_relu": {"test_mse": test_eval["mlp_1hidden_relu"][0], "test_acc": test_eval["mlp_1hidden_relu"][1]},
+        "best_mlp": {"test_mse": test_eval["best_mlp"][0], "test_acc": test_eval["best_mlp"][1],
+                     "confusion_matrix": cm_test.tolist(), "per_class": per_class_test},
     }
-    print(f"  0-Layer Linear SGD   [784,10]        | Test MSE={test_0_mse:.5f} | Test Acc={test_0_acc*100:6.2f}%")
-    print(f"  0-Layer Ridge Exact  [784,10]        | Test MSE={test_ridge_mse:.5f} | Test Acc={test_ridge_acc*100:6.2f}%")
-    print(f"  1-Layer ReLU MLP     [784,128,10]    | Test MSE={test_1_mse:.5f} | Test Acc={test_1_acc*100:6.2f}%")
-    print(f"  2-Layer Mom.+Cosine  [784,128,64,10] | Test MSE={test_best_mse:.5f} | Test Acc={test_best_acc*100:6.2f}%")
+    for label, key in [
+        ("0-Layer Linear SGD   [784,10]       ", "linear_sgd"),
+        ("0-Layer Ridge Exact  [784,10]       ", "linear_ridge"),
+        ("1-Layer ReLU MLP     [784,128,10]   ", "mlp_1hidden_relu"),
+        ("2-Layer Mom.+Cosine  [784,128,64,10]", "best_mlp"),
+    ]:
+        m = results["final_test"][key]
+        print(f"  {label} | Test MSE={m['test_mse']:.5f} | Test Acc={m['test_acc']*100:6.2f}%")
 
     if save_artifacts:
         with open(results_path, "w", encoding="utf-8") as fh:
