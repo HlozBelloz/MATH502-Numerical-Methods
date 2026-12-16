@@ -18,8 +18,10 @@ __pycache__/
 Thumbs.db
 desktop.ini
 
-# Editor / IDE
+# Editor / IDE & Office temp files
 .vscode/
 .idea/
+~$*
+*.tmp
 
 data_cache/
