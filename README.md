@@ -13,27 +13,35 @@
 
 ```
 MATH502-Numerical-Methods/
-├── MATH502_Assignment1_Submission/            # Assignment 1 official submission package
-│   └── ...                                    # Report PDF, run_all.m, Problems 1-6 (.m), README.md
-├── MATH502_Assignment2_Submission/            # Assignment 2 official submission package (9 files)
-│   ├── MATH502_Assignment2_Report.pdf         # 10-page formal report (Problems 1-6)
-│   ├── run_all.m                              # Master MATLAB runner for Problems 1-5
-│   ├── Problem1_Spectrum_Derivatives.m        # O(h^2) forward & centered differences
-│   ├── Problem2_Surface_Shape_LSE.m           # Gauss, LU, Cholesky impossibility, Jacobi/GS divergence
-│   ├── Problem3_Rectifier_Capacitor_ODE.m     # Euler & RK2 (Heun, Midpoint, Ralston)
-│   ├── Problem4_Singular_IVP_RK4.m            # Classical RK4 on singular IVP (h = 2^-7)
-│   ├── Problem5_Network_Delay_Optimization.m  # Symbolic Hessian, convexity & Newton optimization
-│   ├── Problem6_MNIST_MLP_Regression.py       # (Bonus) First-principles NumPy MLP + Ridge + PyTorch parity
-│   └── README.md                              # Package instructions & policy
-├── assignment 1/                              # Assignment 1 source sheet, scripts, figures & companion PDFs
-├── assignment 2/                              # Assignment 2 source sheets, LaTeX, figures, JSON & companion PDFs
-│   ├── MATH502_Assignment2_Report_Final.pdf
-│   ├── MATH502_Assignment2_Solutions_and_Code_Guide.pdf
-│   ├── MATH502_Assignment2_Line_by_Line_Code_Explanation.pdf
-│   ├── Hand_Analysis_Assignment2.tex
-│   ├── problem6_results.json
-│   └── requirements.txt
-└── README.md                                  # Repository overview and documentation
+├── MATH502_Assignment1_Submission/            # Official Assignment 1 submission package
+├── MATH502_Assignment2_Submission/            # Official Assignment 2 submission package (9 files)
+│   ├── MATH502_Assignment2_Report.pdf
+│   ├── run_all.m
+│   ├── Problem1_Spectrum_Derivatives.m
+│   ├── Problem2_Surface_Shape_LSE.m
+│   ├── Problem3_Rectifier_Capacitor_ODE.m
+│   ├── Problem4_Singular_IVP_RK4.m
+│   ├── Problem5_Network_Delay_Optimization.m
+│   ├── Problem6_MNIST_MLP_Regression.py
+│   └── README.md
+├── assignment 1/
+│   ├── problem_sheets/                        # Assignment 1 PDF & Dr. Shehab IEEE paper
+│   ├── reports_and_guides/                    # A1 final report, solutions guide & LaTeX
+│   ├── figures/                               # A1 high-resolution PNG plots
+│   └── generators/                            # A1 PDF generator scripts
+├── assignment 2/
+│   ├── problem_sheets/                        # Assignment 2 & Problem 6 PDFs
+│   ├── reports_and_guides/                    # Word/PDF reports, code guides & LaTeX
+│   ├── handwritten/                           # Merged handwritten solutions PDF
+│   ├── figures/                               # A2 high-resolution PNG plots
+│   ├── code_screenshots/                      # Full-file code PNGs (Problems 1-6)
+│   ├── scripts/                               # Mirror of A2 MATLAB & Python scripts
+│   └── generators/                            # PDF/figure/screenshot generators & JSON results
+├── study_guides/                              # Cross-assignment study guides
+│   ├── MATH502_Problems_5_and_6_A1_A2_Explained.pdf
+│   └── generate_concepts_and_code_pdfs.py
+├── .gitignore
+└── README.md
 ```
 
 ---
